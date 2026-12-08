@@ -709,9 +709,11 @@ class SurveyService
     public function capSummaryGroups(Collection $surveys): array
     {
         // Survey terbaru per kapal (survey_date desc, id desc sebagai tie-break).
+        // Identitas kapal = ship_id; survey "Kapal Baru" (ship_id null) di-dedup
+        // per nama di ship_snapshot — jangan collapse semuanya jadi satu baris.
         $latest = $surveys
             ->sortByDesc(fn ($s) => [optional($s->survey_date)->timestamp ?? 0, $s->id])
-            ->unique('ship_id')
+            ->unique(fn ($s) => $s->ship_id ?? 'snap:'.mb_strtolower(trim((string) $s->shipSnapshotValue('name', ''))))
             ->values();
 
         // Responses semua survey sekaligus (hindari N+1).
@@ -769,7 +771,7 @@ class SurveyService
                     ->all();
 
                 $rows = $group
-                    ->sortBy(fn ($s) => mb_strtolower($s->ship?->name ?? ''))
+                    ->sortBy(fn ($s) => mb_strtolower($s->ship_display_name ?? ''))
                     ->values()
                     ->map(function ($survey) use ($categoriesCache, $responsesBySurvey, $columns) {
                         $catsById = ($categoriesCache->get($survey->id) ?? collect())->keyBy('id');
@@ -787,8 +789,8 @@ class SurveyService
                         }
 
                         return [
-                            'ship_name' => $survey->ship?->name ?? '-',
-                            'ship_type' => $survey->ship?->ship_type ?? '-',
+                            'ship_name' => $survey->ship_display_name ?? '-',
+                            'ship_type' => $survey->shipSnapshotValue('ship_type') ?? '-',
                             'survey_date' => $survey->survey_date?->format('d/m/Y') ?? '-',
                             'status' => $survey->status->label(),
                             'values' => $values,

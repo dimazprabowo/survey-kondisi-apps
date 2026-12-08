@@ -182,6 +182,40 @@ class SurveyCapSummaryTest extends TestCase
         $this->assertSame('Draft', $groups['Barge']['rows'][0]['status']);
     }
 
+    /**
+     * Survey "Kapal Baru" (ship_id null, nama di ship_snapshot) tidak boleh
+     * collapse jadi satu baris — dedup per nama snapshot; nama sama ambil
+     * survey terbaru.
+     */
+    public function test_cap_summary_kapal_baru_tanpa_ship_id_tidak_tercollapse(): void
+    {
+        $template = $this->makeTemplate('Barge', 'TPL-BG');
+        $snapshot = fn (string $name) => ['attributes' => ['name' => $name, 'ship_type' => 'Oil Barge']];
+
+        $mk = fn (string $name, string $date) => Survey::create([
+            'ship_id' => null,
+            'survey_number' => 'SVY-NEW-'.$name.'-'.$date,
+            'survey_template_id' => $template->id,
+            'survey_date' => $date,
+            'status' => 'draft',
+            'structure' => (new SurveyService)->buildStructureSnapshot($template->id),
+            'ship_snapshot' => $snapshot($name),
+        ]);
+
+        $mk('TB Royal 1', '2026-01-01');
+        $mk('TB Royal 2', '2026-01-02');
+        $mk('TB Royal 1', '2026-01-03'); // nama sama -> kalahkan baris 1
+
+        $groups = (new SurveyService)->capSummaryGroups(Survey::with('ship', 'template')->get());
+        $rows = $groups['Barge']['rows'];
+
+        $this->assertCount(2, $rows);
+        $royal1 = collect($rows)->firstWhere('ship_name', 'TB Royal 1');
+        $this->assertSame('Oil Barge', $royal1['ship_type']);
+        $this->assertSame('03/01/2026', $royal1['survey_date']);
+        $this->assertNotNull(collect($rows)->firstWhere('ship_name', 'TB Royal 2'));
+    }
+
     public function test_export_excel_membuat_satu_sheet_per_template(): void
     {
         $tug = $this->makeTemplate('Tug Boat', 'TPL-TB');
