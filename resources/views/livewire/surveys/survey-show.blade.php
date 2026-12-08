@@ -27,7 +27,7 @@
     <nav class="mb-6 flex" aria-label="Breadcrumb">
         <ol class="flex items-center space-x-2 text-sm">
             <li>
-                <a href="{{ route('surveys.index') }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey Kondisi</a>
+                <a href="{{ $this->indexUrl() }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey Kondisi</a>
             </li>
             <li class="text-gray-400 dark:text-gray-600">/</li>
             <li class="text-gray-900 dark:text-white font-medium">{{ $survey->survey_number }}</li>
@@ -320,7 +320,7 @@
                                                         <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Spesifikasi</th>
                                                     @else
                                                         @foreach($scoreLabels as $label)
-                                                            <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20">{{ $label }}</th>
+                                                            <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20" title="{{ score_label_desc($label) ?? '' }}">{{ score_label_key($label) }}</th>
                                                         @endforeach
                                                         <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20">Avg</th>
                                                     @endif
@@ -350,7 +350,7 @@
                                                         @else
                                                             @foreach($item->score_labels as $label)
                                                                 <td class="px-3 py-2 text-center text-sm text-gray-900 dark:text-white">
-                                                                    {{ filled($scores[$label] ?? null) ? $scores[$label] : '-' }}
+                                                                    {{ filled($scores[score_label_key($label)] ?? null) ? $scores[score_label_key($label)] : '-' }}
                                                                 </td>
                                                             @endforeach
                                                             <td class="px-3 py-2 text-center">

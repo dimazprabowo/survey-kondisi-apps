@@ -18,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->append(SecurityHeaders::class);
+        $middleware->trustProxies(at: '*');
 
         $middleware->alias([
             'active' => EnsureUserIsActive::class,

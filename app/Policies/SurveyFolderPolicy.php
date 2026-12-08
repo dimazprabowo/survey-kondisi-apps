@@ -31,4 +31,14 @@ class SurveyFolderPolicy
     {
         return $user->can('survey_folders_delete');
     }
+
+    public function uploadTemplate(User $user, SurveyFolder $folder): bool
+    {
+        return $user->can('survey_folders_update');
+    }
+
+    public function downloadTemplate(User $user, SurveyFolder $folder): bool
+    {
+        return $user->can('surveys_view');
+    }
 }

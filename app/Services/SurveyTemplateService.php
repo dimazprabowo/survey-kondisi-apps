@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\FileStatus;
 use App\Enums\SurveyItemType;
+use App\Jobs\ProcessReportTemplate;
 use App\Models\SurveyCategory;
 use App\Models\SurveyItem;
 use App\Models\SurveyItemGroup;
@@ -10,8 +12,10 @@ use App\Models\SurveySubCategory;
 use App\Models\SurveyTemplate;
 use App\Traits\HasDynamicLike;
 use App\Traits\SortsQuery;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class SurveyTemplateService
@@ -112,6 +116,111 @@ class SurveyTemplateService
         $template->update(['is_active' => ! $template->is_active]);
 
         return $template;
+    }
+
+    // ------------------------------------------------------------------
+    // Template laporan Word per jenis template form
+    // ------------------------------------------------------------------
+
+    /**
+     * Tandai template sedang diproses lalu dispatch job pemindahan file.
+     * File custom lama tetap dipakai sampai job berhasil (pola
+     * requestDocumentationUpload — temp dibersihkan saat gagal dispatch).
+     */
+    public function requestReportTemplateUpload(SurveyTemplate $template, UploadedFile $file, ?int $userId = null): void
+    {
+        $storage = app(FileStorageService::class);
+        $temp = $storage->storeTemp($file, 'report-templates');
+
+        try {
+            DB::transaction(function () use ($template, $temp, $userId) {
+                $template->update([
+                    'report_template_name' => $temp['original_name'],
+                    'report_template_status' => FileStatus::Processing,
+                    'report_template_error' => null,
+                ]);
+
+                ProcessReportTemplate::dispatch($template->id, $temp['path'], $temp['original_name'], $userId);
+            });
+        } catch (\Throwable $e) {
+            $storage->deleteTemp($temp['path']);
+            throw $e;
+        }
+    }
+
+    /**
+     * Hapus template laporan custom — generate laporan kembali memakai
+     * template default bawaan sistem.
+     */
+    public function deleteReportTemplate(SurveyTemplate $template): void
+    {
+        DB::transaction(function () use ($template) {
+            app(FileStorageService::class)->delete($template->report_template_path);
+            $template->update([
+                'report_template_path' => null,
+                'report_template_name' => null,
+                'report_template_size' => null,
+                'report_template_status' => null,
+                'report_template_error' => null,
+                'report_template_processed_at' => null,
+            ]);
+        });
+    }
+
+    /**
+     * Tandai upload "processing" yang tidak pernah selesai (worker mati /
+     * job hilang) sebagai gagal, agar status tidak menggantung permanen.
+     */
+    public function failStaleReportTemplateUploads(int $minutes = 10): void
+    {
+        SurveyTemplate::where('report_template_status', FileStatus::Processing)
+            ->where('updated_at', '<', now()->subMinutes($minutes))
+            ->update([
+                'report_template_status' => FileStatus::Failed,
+                'report_template_error' => 'Proses upload terputus — silakan upload ulang.',
+            ]);
+    }
+
+    public function downloadReportTemplate(SurveyTemplate $template)
+    {
+        $storage = app(FileStorageService::class);
+        if (! $template->hasReportTemplate() || ! $storage->exists($template->report_template_path)) {
+            return null;
+        }
+
+        return $storage->download(
+            $template->report_template_path,
+            'template-laporan-'.Str::slug($template->name).'.docx'
+        );
+    }
+
+    /**
+     * Template default bawaan sistem — file yang diunduh user untuk
+     * dimodifikasi lalu diupload ulang sebagai template custom.
+     */
+    public function downloadDefaultTemplate()
+    {
+        $path = storage_path(SurveyReportDocxBuilder::TEMPLATE_PATH);
+        abort_unless(is_file($path), 404);
+
+        return response()->download($path, 'template-laporan-survey-kondisi.docx');
+    }
+
+    /**
+     * Path lokal absolut template laporan custom untuk TemplateProcessor.
+     * Disk remote (S3) disalin ke file temp — caller meng-unlink bila
+     * is_temp true. Null bila tidak ada template custom / file hilang
+     * -> generate pakai template default.
+     *
+     * @return array{path: string, is_temp: bool}|null
+     */
+    public function reportTemplateLocalPath(SurveyTemplate $template): ?array
+    {
+        if (! $template->hasReportTemplate()) {
+            return null;
+        }
+
+        return app(FileStorageService::class)->localPath($template->report_template_path);
     }
 
     /**
@@ -306,6 +415,10 @@ class SurveyTemplateService
             SurveyCategory::where('survey_template_id', $template->id)
                 ->whereNotIn('id', $keepCatIds)
                 ->delete();
+
+            // Penanda perubahan struktur — survey lama yang snapshot-nya
+            // lebih tua dari timestamp ini ditawari re-snapshot (merge by id).
+            $template->forceFill(['structure_updated_at' => now()])->save();
         });
     }
 
@@ -467,7 +580,7 @@ class SurveyTemplateService
             }
 
             $scoreLabels = $itemType === 'score'
-                ? (array_values(array_filter(array_map('trim', explode(',', $labels)))) ?: ['C', 'V'])
+                ? score_labels_parse((string) $labels)
                 : [];
             $hasDate = $itemType === 'score' && in_array(mb_strtolower($date), $yesValues, true);
 

@@ -43,13 +43,13 @@
                 </x-loading-button>
             @endcan
 
-            @if(auth()->user()->can('survey_templates_export_excel') || auth()->user()->can('survey_templates_import'))
+            @if(auth()->user()->can('survey_templates_export_excel') || auth()->user()->can('survey_templates_import') || auth()->user()->can('survey_templates_download_template'))
                 <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:order-3">
-                    @can('survey_templates_export_excel')
-                        <x-loading-button wire:click="downloadImportTemplate" target="downloadImportTemplate" variant="secondary" size="md" loadingText="Mengunduh..." title="Unduh template Excel untuk import struktur" icon="download" class="flex-1 lg:flex-none">
-                            Template
+                    @if(auth()->user()->can('survey_templates_export_excel') || auth()->user()->can('survey_templates_download_template'))
+                        <x-loading-button wire:click="openDownloadModal" target="openDownloadModal" variant="secondary" size="md" loadingText="Memuat..." title="Unduh template Excel untuk import struktur atau template laporan Word default" icon="download" class="flex-1 lg:flex-none">
+                            Unduh Template
                         </x-loading-button>
-                    @endcan
+                    @endif
                     @can('survey_templates_import')
                         <x-loading-button wire:click="openImportModal" target="openImportModal" variant="warning" size="md" loadingText="Memuat..." title="Import struktur template dari Excel" class="flex-1 lg:flex-none">
                             <x-slot:icon>
@@ -73,6 +73,7 @@
                         <x-sortable-header field="categories_count" :sort-field="$sortField" :sort-dir="$sortDir">Kategori</x-sortable-header>
                         <x-sortable-header field="surveys_count" :sort-field="$sortField" :sort-dir="$sortDir">Surveys</x-sortable-header>
                         <x-sortable-header field="is_active" :sort-field="$sortField" :sort-dir="$sortDir">Status</x-sortable-header>
+                        <th class="px-6 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Template Laporan</th>
                         <th class="px-6 py-3 text-right text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Aksi</th>
                     </tr>
                 </thead>
@@ -113,6 +114,36 @@
                                         <span class="px-2 py-1 text-xs font-medium rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">Nonaktif</span>
                                     @endif
                                 @endcan
+                            </td>
+                            <td class="px-6 py-4 whitespace-nowrap">
+                                <div class="flex items-center gap-1.5">
+                                    @if($template->reportTemplateProcessing())
+                                        <span wire:poll.5s class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $template->report_template_status->badgeClass() }}">
+                                            {{ $template->report_template_status->label() }}
+                                        </span>
+                                    @elseif($template->hasReportTemplate())
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400" title="{{ $template->report_template_name }}">
+                                            Kustom
+                                        </span>
+                                    @elseif($template->report_template_status === \App\Enums\FileStatus::Failed)
+                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $template->report_template_status->badgeClass() }}" title="{{ $template->report_template_error }}">
+                                            {{ $template->report_template_status->label() }}
+                                        </span>
+                                    @else
+                                        <span class="text-xs text-gray-400 dark:text-gray-500" title="Memakai template default bawaan sistem">Default</span>
+                                    @endif
+                                    @canany(['survey_templates_upload_template', 'survey_templates_download_template'])
+                                        <x-loading-button wire:click="openReportTemplateModal({{ $template->id }})"
+                                            target="openReportTemplateModal({{ $template->id }})"
+                                            variant="icon-amber"
+                                            wire:key="btn-tpl-upload-{{ $template->id }}"
+                                            title="{{ $template->hasReportTemplate() ? 'Kelola template laporan custom' : 'Upload template laporan custom' }}">
+                                            <x-slot:icon>
+                                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                                            </x-slot:icon>
+                                        </x-loading-button>
+                                    @endcanany
+                                </div>
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                                 <div class="flex items-center justify-end gap-2">
@@ -156,7 +187,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="6" class="px-6 py-12 text-center">
+                            <td colspan="7" class="px-6 py-12 text-center">
                                 <svg class="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2"/>
                                 </svg>
@@ -267,5 +298,140 @@
         message="Apakah Anda yakin ingin menghapus template"
         :itemName="$deletingTemplateName"
         confirmMethod="delete"
+    />
+
+    <!-- Upload Template Laporan Modal -->
+    <x-modal name="report-template-modal" maxWidth="md" focusable>
+        <form wire:submit="uploadReportTemplate" class="px-4 py-4 sm:p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+                Template Laporan{{ $uploadingTemplateName ? ' — '.$uploadingTemplateName : '' }}
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Upload file Word (.docx) sebagai template laporan khusus jenis template form ini. Generate DOCX berikutnya memakai template ini menggantikan template default.
+            </p>
+
+            @php $formTemplate = $templates->firstWhere('id', $uploadingTemplateId); @endphp
+            @if($formTemplate && $formTemplate->report_template_path)
+                <div class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-700/30">
+                    @if($formTemplate->reportTemplateProcessing())
+                        <span wire:poll.5s class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $formTemplate->report_template_status->badgeClass() }}">
+                            {{ $formTemplate->report_template_status->label() }}
+                        </span>
+                    @elseif($formTemplate->hasReportTemplate())
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400">Kustom</span>
+                    @elseif($formTemplate->report_template_status === \App\Enums\FileStatus::Failed)
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $formTemplate->report_template_status->badgeClass() }}" title="{{ $formTemplate->report_template_error }}">
+                            {{ $formTemplate->report_template_status->label() }}
+                        </span>
+                    @endif
+                    @if($formTemplate->report_template_name)
+                        <span class="min-w-0 flex-1 truncate text-xs text-gray-600 dark:text-gray-300" title="{{ $formTemplate->report_template_name }}">
+                            {{ $formTemplate->report_template_name }}
+                        </span>
+                    @endif
+                    @if($formTemplate->hasReportTemplate())
+                        @can('survey_templates_download_template')
+                            <x-loading-button wire:click="downloadReportTemplate({{ $formTemplate->id }})"
+                                target="downloadReportTemplate({{ $formTemplate->id }})"
+                                variant="icon-blue" icon="download"
+                                wire:key="btn-tpl-download-{{ $formTemplate->id }}"
+                                title="Unduh template laporan custom" />
+                        @endcan
+                        @can('survey_templates_upload_template')
+                            <x-loading-button wire:click="confirmDeleteReportTemplate({{ $formTemplate->id }})"
+                                target="confirmDeleteReportTemplate({{ $formTemplate->id }})"
+                                variant="icon-red" icon="delete"
+                                wire:key="btn-tpl-delete-{{ $formTemplate->id }}"
+                                title="Hapus template laporan custom (kembali ke default)" />
+                        @endcan
+                    @endif
+                </div>
+            @endif
+
+            @can('survey_templates_upload_template')
+                <div class="mt-4">
+                    <x-input-label for="reportTemplateFile" value="File Template" :required="true" />
+                    <input id="reportTemplateFile" wire:model="reportTemplateFile" type="file" accept=".docx"
+                        class="mt-1 block w-full text-sm text-gray-500 dark:text-gray-400
+                            file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0
+                            file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700
+                            hover:file:bg-blue-100 dark:file:bg-blue-900/30 dark:file:text-blue-300" />
+                    <div wire:loading wire:target="reportTemplateFile" class="mt-1 text-xs text-gray-500 dark:text-gray-400">Mengupload file...</div>
+                    @if($reportTemplateFile)
+                        <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">File: {{ $reportTemplateFile->getClientOriginalName() }}</p>
+                    @endif
+                    <x-input-error :messages="$errors->get('reportTemplateFile')" class="mt-1" />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ get_upload_config_display('report-template') }}</p>
+                    <div class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800/60 dark:bg-amber-900/20">
+                        <p class="min-w-0 flex-1 text-xs text-amber-700 dark:text-amber-400">
+                            Pertahankan seluruh placeholder ${...} dan struktur dokumen — placeholder yang hilang tidak akan diisi saat generate. Gunakan file template default sebagai acuan.
+                        </p>
+                        @can('survey_templates_download_template')
+                            <x-loading-button wire:click="downloadDefaultTemplate" target="downloadDefaultTemplate" variant="secondary" size="sm" loadingText="Mengunduh..." icon="download" class="shrink-0">
+                                Unduh Default
+                            </x-loading-button>
+                        @endcan
+                    </div>
+                </div>
+            @endcan
+
+            <div class="mt-6 flex justify-end gap-2">
+                <x-cancel-button type="button" wire:click="closeReportTemplateModal" target="closeReportTemplateModal" />
+                @can('survey_templates_upload_template')
+                    <x-loading-button type="submit" target="uploadReportTemplate" variant="primary" size="md" loadingText="Mengupload..." icon="check" wire:loading.attr="disabled" wire:target="reportTemplateFile">
+                        Upload
+                    </x-loading-button>
+                @endcan
+            </div>
+        </form>
+    </x-modal>
+
+    <!-- Unduh Template Modal -->
+    <x-modal name="template-download-modal" maxWidth="md">
+        <div class="px-4 py-4 sm:p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">Unduh Template</h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Pilih jenis template yang ingin diunduh.</p>
+
+            <div class="mt-4 space-y-3">
+                @can('survey_templates_export_excel')
+                    <div class="flex items-center justify-between gap-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                        <div class="min-w-0">
+                            <p class="text-sm font-medium text-gray-900 dark:text-white">Template Excel (Import Struktur)</p>
+                            <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">File .xlsx kosong sesuai format import struktur kategori & item.</p>
+                        </div>
+                        <x-loading-button wire:click="downloadImportTemplate" target="downloadImportTemplate" variant="secondary" size="sm" loadingText="Mengunduh..." icon="download" x-on:click="$dispatch('close')" class="shrink-0">
+                            Unduh
+                        </x-loading-button>
+                    </div>
+                @endcan
+
+                @can('survey_templates_download_template')
+                    <div class="flex items-center justify-between gap-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                        <div class="min-w-0">
+                            <p class="text-sm font-medium text-gray-900 dark:text-white">Template Laporan Word</p>
+                            <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Unduh template laporan Word default untuk dimodifikasi lalu diupload sebagai template laporan custom.</p>
+                        </div>
+                        <x-loading-button wire:click="downloadDefaultTemplate" target="downloadDefaultTemplate" variant="secondary" size="sm" loadingText="Mengunduh..." icon="download" x-on:click="$dispatch('close')" class="shrink-0">
+                            Unduh
+                        </x-loading-button>
+                    </div>
+                @endcan
+            </div>
+
+            <div class="mt-6 flex justify-end">
+                <x-cancel-button type="button" wire:click="closeDownloadModal" target="closeDownloadModal" />
+            </div>
+        </div>
+    </x-modal>
+
+    <!-- Delete Report Template Confirmation Modal -->
+    <x-delete-modal
+        :show="$showDeleteReportTemplateModal"
+        wire:model="showDeleteReportTemplateModal"
+        title="Hapus Template Laporan"
+        message="Apakah Anda yakin ingin menghapus template laporan custom dari"
+        :itemName="$deletingReportTemplateName"
+        note="Generate laporan untuk template form ini selanjutnya kembali memakai template default bawaan sistem."
+        confirmMethod="deleteReportTemplate"
     />
 </div>

@@ -189,9 +189,14 @@ class SurveyShow extends Component
         return $this->redirect(route('surveys.report', $this->survey), navigate: true);
     }
 
+    public function indexUrl(): string
+    {
+        return survey_index_url($this->survey->folder);
+    }
+
     public function backToList()
     {
-        return $this->redirect(route('surveys.index'), navigate: true);
+        return $this->redirect($this->indexUrl(), navigate: true);
     }
 
     /**

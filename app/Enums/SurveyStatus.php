@@ -29,6 +29,20 @@ enum SurveyStatus: string
         };
     }
 
+    /**
+     * Hex Tailwind-500 yang setara dengan color() — untuk grafik SVG
+     * (stroke/fill) yang tidak bisa memakai kelas badge.
+     */
+    public function hex(): string
+    {
+        return match ($this) {
+            self::Draft => '#9ca3af',
+            self::InProgress => '#3b82f6',
+            self::Completed => '#22c55e',
+            self::Cancelled => '#ef4444',
+        };
+    }
+
     public function badgeClass(): string
     {
         return match ($this) {

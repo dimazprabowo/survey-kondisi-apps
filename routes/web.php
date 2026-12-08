@@ -13,6 +13,7 @@ use App\Services\SurveyReportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 
 // Public Routes
 Route::redirect('/', '/login');
@@ -69,9 +70,14 @@ Route::middleware(['auth', 'verified', 'active'])->group(function () {
             return view('surveys.report-word-editor', ['survey' => $survey]);
         })->middleware('can:survey_reports_edit_word')->name('report.word');
         Route::get('/{survey}/report/benchmark-chart', function (Survey $survey) {
-            $png = app(SurveyReportDocxBuilder::class)->renderBenchmarkChartPng(
-                app(SurveyReportService::class)->benchmarkData($survey)
-            );
+            // Grafik hasil generate (file tersimpan) jadi sumber preview bila
+            // ada; bila belum digenerate, render live dari data survey.
+            $storedPath = $survey->report?->benchmark_chart_path;
+            $png = $storedPath && app(FileStorageService::class)->exists($storedPath)
+                ? Storage::disk(file_disk())->get($storedPath)
+                : app(SurveyReportDocxBuilder::class)->renderBenchmarkChartPng(
+                    app(SurveyReportService::class)->benchmarkData($survey)
+                );
             abort_if($png === null, 404);
 
             return response($png, 200, [

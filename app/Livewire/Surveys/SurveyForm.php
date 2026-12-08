@@ -15,6 +15,7 @@ use App\Models\SurveyGroupNote;
 use App\Models\SurveyResponse;
 use App\Models\SurveyTemplate;
 use App\Services\ShipService;
+use App\Services\SurveyReportService;
 use App\Services\SurveyService;
 use App\Services\SurveyTemplateService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -85,6 +86,12 @@ class SurveyForm extends Component
     // Konteks modal sinkron kapal: 'save' = konfirmasi simpan Selesai,
     // 'manual' = tombol Update Master di langkah Data Kapal.
     public string $shipSyncMode = 'save';
+
+    /**
+     * Preview diff snapshot struktur vs template terkini — diisi saat
+     * modal re-snapshot dibuka, dikosongkan setelah apply/batal.
+     */
+    public ?array $structureDiff = null;
 
     // Dynamic responses: [item_id => ['scores' => [label => value], 'qty' => '', 'specification' => '', 'date_issued' => '', 'date_expired' => '']]
     public $responses = [];
@@ -299,8 +306,9 @@ class SurveyForm extends Component
             ];
             // Ensure all score labels have keys
             foreach ($item->score_labels as $label) {
-                if (! isset($this->responses[$item->id]['scores'][$label])) {
-                    $this->responses[$item->id]['scores'][$label] = '';
+                $key = score_label_key($label);
+                if (! isset($this->responses[$item->id]['scores'][$key])) {
+                    $this->responses[$item->id]['scores'][$key] = '';
                 }
             }
         }
@@ -331,7 +339,7 @@ class SurveyForm extends Component
 
             $scores = [];
             foreach ($item->score_labels as $label) {
-                $scores[$label] = '';
+                $scores[score_label_key($label)] = '';
             }
             $this->responses[$item->id] = [
                 'scores' => $scores,
@@ -355,6 +363,122 @@ class SurveyForm extends Component
         }
 
         return $notes;
+    }
+
+    /**
+     * Timestamp struktur template lebih baru dari snapshot survey — sumber
+     * banner "snapshot basi". Null bila template dihapus/snapshot masih baru.
+     */
+    public function getStructureSnapshotOutdatedAtProperty(): ?Carbon
+    {
+        return $this->editMode && $this->survey
+            ? app(SurveyService::class)->structureSnapshotOutdatedAt($this->survey)
+            : null;
+    }
+
+    /**
+     * Buka modal preview re-snapshot: hitung diff snapshot vs template
+     * terkini (item baru/berubah/dihapus + jawaban & catatan yang hilang).
+     */
+    public function openStructureSnapshotModal(): void
+    {
+        try {
+            $survey = Survey::findOrFail($this->surveyId);
+            $this->authorize('update', $survey);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengubah survey ini.');
+
+            return;
+        }
+
+        $diff = app(SurveyService::class)->diffStructureSnapshot($survey);
+
+        if (! $diff) {
+            $this->notifyInfo('Struktur template tidak tersedia — snapshot tidak dapat diperbarui.');
+
+            return;
+        }
+
+        $this->structureDiff = $diff;
+        $this->dispatch('open-modal', 'survey-structure-snapshot-modal');
+    }
+
+    /**
+     * Terapkan snapshot template terbaru (merge by id): item baru dapat
+     * baris respon kosong, item terhapus beserta jawabannya dihapus, skor
+     * CAP dihitung ulang, DOCX hasil generate ditandai basi.
+     */
+    public function applyStructureSnapshot(SurveyService $service): void
+    {
+        try {
+            $survey = Survey::findOrFail($this->surveyId);
+            $this->authorize('update', $survey);
+        } catch (AuthorizationException $e) {
+            $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+            $this->notifyError('Anda tidak memiliki izin untuk mengubah survey ini.');
+
+            return;
+        }
+
+        try {
+            $service->applyStructureSnapshot($survey);
+        } catch (\RuntimeException $e) {
+            $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+            $this->notifyError('Struktur template tidak tersedia — snapshot gagal diperbarui.');
+
+            return;
+        }
+
+        // Working copy ikut snapshot baru; draft & editan lokal yang belum
+        // disimpan sudah ditimpa oleh operasi ini.
+        $this->survey = $survey->refresh();
+        $this->structureTree = $this->survey->structure ?? ['categories' => []];
+        $this->structureIndexCache = null;
+        $this->loadResponses();
+        $this->fixActiveTabs();
+        $this->loadedVersion = $this->survey->updated_at?->toIso8601String();
+        $this->clearDraft();
+        $this->hasDraft = false;
+        $this->resetCollabBaseline();
+        $this->structureDiff = null;
+        $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+        $this->notifySuccess('Struktur survey diperbarui dari snapshot template terbaru.');
+    }
+
+    public function closeStructureSnapshotModal(): void
+    {
+        $this->structureDiff = null;
+        $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+    }
+
+    /**
+     * Info pemakaian template untuk strip di section Overall CAP Rating:
+     * template form sumber snapshot (nama historis tersimpan di snapshot)
+     * + template laporan efektif hasil resolusi folder > form > default.
+     */
+    protected function templateUsageData(): array
+    {
+        // Stub unsaved untuk create mode — cukup membawa FK agar resolusi
+        // template laporan membaca folder/template terpilih di form.
+        $survey = $this->editMode
+            ? $this->survey
+            : (new Survey)->forceFill([
+                'survey_folder_id' => $this->survey_folder_id ?: null,
+                'survey_template_id' => $this->survey_template_id ?: null,
+            ]);
+
+        $formTemplate = $this->structureTree['template_name']
+            ?? $survey?->template?->name
+            ?? null;
+        $snapshotAt = $this->structureTree['snapshot_at'] ?? null;
+
+        return [
+            'form' => $formTemplate ?? 'Belum dipilih',
+            'snapshot_at' => $snapshotAt ? Carbon::parse($snapshotAt)->format('d/m/Y H:i') : null,
+            'report' => $survey
+                ? app(SurveyReportService::class)->effectiveReportTemplateInfo($survey)
+                : ['name' => 'Bawaan sistem', 'source' => 'Default'],
+        ];
     }
 
     /**
@@ -1437,7 +1561,14 @@ class SurveyForm extends Component
         // Clear draft when user intentionally leaves the form
         $this->clearDraft();
 
-        return $this->redirect(route('surveys.index'), navigate: true);
+        return $this->redirect($this->indexUrl(), navigate: true);
+    }
+
+    public function indexUrl(): string
+    {
+        $folder = $this->survey?->folder ?? SurveyFolder::find($this->survey_folder_id);
+
+        return survey_index_url($folder);
     }
 
     /**
@@ -1546,8 +1677,10 @@ class SurveyForm extends Component
         }
 
         $rules = ['nodeName' => 'required|string|max:255'];
-        if ($this->nodeLevel === 'item' && ! $this->nodeTypeLocked) {
-            $rules['nodeItemType'] = 'required|in:'.implode(',', SurveyItemType::values());
+        if ($this->nodeLevel === 'item') {
+            if (! $this->nodeTypeLocked) {
+                $rules['nodeItemType'] = 'required|in:'.implode(',', SurveyItemType::values());
+            }
             if ($this->nodeItemType === SurveyItemType::Score->value) {
                 $rules['nodeScoreLabels'] = 'required|string|max:120';
             }
@@ -1608,6 +1741,13 @@ class SurveyForm extends Component
 
         $this->structureTree['categories'] = $this->renumberNodes($this->structureTree['categories']);
 
+        // Item baru di grup terkunci: label skor yang diubah saat tambah
+        // berlaku group-wide agar kolom tabel tetap konsisten.
+        if ($this->nodeLevel === 'item' && $this->nodeTypeLocked
+            && $this->nodeItemType === SurveyItemType::Score->value) {
+            $this->applyGroupScoreLabels($id, $this->parseScoreLabels($this->nodeScoreLabels));
+        }
+
         // Fokuskan tab ke node baru agar langsung terlihat.
         if ($this->nodeLevel === 'category') {
             $this->activeCategory = $id;
@@ -1637,14 +1777,15 @@ class SurveyForm extends Component
         }
 
         $fields = ['name' => $name];
+        $isScore = $this->nodeItemType === SurveyItemType::Score->value;
+        $labels = $isScore ? $this->parseScoreLabels($this->nodeScoreLabels) : [];
 
         if (! $this->nodeTypeLocked) {
-            $isScore = $this->nodeItemType === SurveyItemType::Score->value;
-            $labels = $isScore ? $this->parseScoreLabels($this->nodeScoreLabels) : [];
-
             $fields['item_type'] = $this->nodeItemType;
             $fields['score_labels'] = $labels;
             $fields['has_date_fields'] = $isScore ? $this->nodeHasDateFields : false;
+
+            $this->updateNodeFields('item', $this->nodeId, $fields);
 
             // Re-align response agar sesuai tipe & label skor baru.
             $this->responses[$this->nodeId] = $this->realignItemResponse(
@@ -1652,9 +1793,19 @@ class SurveyForm extends Component
                 $this->nodeItemType,
                 $labels
             );
-        } elseif (($this->findNodeByLevel('item', $this->nodeId)['item_type'] ?? null) === 'score') {
-            // Tipe terkunci — has_date_fields tetap bisa diubah pada item skor.
+
+            return;
+        }
+
+        // Tipe terkunci oleh grup — has_date_fields tetap per-item, sedangkan
+        // label skor berlaku untuk semua item skor segrup (kolom tabel
+        // digambar per grup), lalu tiap response di-realign ke label baru.
+        if ($isScore) {
             $fields['has_date_fields'] = $this->nodeHasDateFields;
+            $this->updateNodeFields('item', $this->nodeId, $fields);
+            $this->applyGroupScoreLabels($this->nodeId, $labels);
+
+            return;
         }
 
         $this->updateNodeFields('item', $this->nodeId, $fields);
@@ -1691,7 +1842,7 @@ class SurveyForm extends Component
         }
 
         return [
-            'scores' => collect($labels ?: ['C', 'V'])->mapWithKeys(fn ($l) => [$l => ''])->all(),
+            'scores' => collect($labels ?: ['C', 'V'])->mapWithKeys(fn ($l) => [score_label_key($l) => ''])->all(),
             'date_issued' => '',
             'date_expired' => '',
         ];
@@ -1712,7 +1863,8 @@ class SurveyForm extends Component
 
         $scores = [];
         foreach ($labels as $label) {
-            $scores[$label] = $response['scores'][$label] ?? '';
+            $key = score_label_key($label);
+            $scores[$key] = $response['scores'][$key] ?? '';
         }
 
         return [
@@ -1723,13 +1875,35 @@ class SurveyForm extends Component
     }
 
     /**
-     * Parse input label skor "C, V, F" -> ['C', 'V', 'F'].
+     * Terapkan label skor ke semua item bertipe skor dalam satu grup item —
+     * kolom skor digambar per grup (header dari item pertama), jadi label
+     * harus konsisten. Response tiap item ikut di-realign ke label baru.
+     */
+    protected function applyGroupScoreLabels(int $itemId, array $labels): void
+    {
+        $group = $this->findGroupOfItem($itemId);
+
+        foreach ($group['items'] ?? [] as $item) {
+            if (($item['item_type'] ?? SurveyItemType::Score->value) !== SurveyItemType::Score->value) {
+                continue;
+            }
+
+            $id = (int) $item['id'];
+            $this->updateNodeFields('item', $id, ['score_labels' => $labels]);
+            $this->responses[$id] = $this->realignItemResponse(
+                $this->responses[$id] ?? [],
+                SurveyItemType::Score->value,
+                $labels
+            );
+        }
+    }
+
+    /**
+     * Parse input label skor "C, V=Visual" -> ['C', 'V=Visual'].
      */
     protected function parseScoreLabels(string $raw): array
     {
-        $labels = array_filter(array_map('trim', explode(',', $raw)), fn ($l) => $l !== '');
-
-        return array_values(array_unique($labels)) ?: ['C', 'V'];
+        return score_labels_parse($raw);
     }
 
     /**
@@ -2646,6 +2820,9 @@ class SurveyForm extends Component
     {
         return view('livewire.surveys.survey-form', [
             'categories' => $this->categories,
+            // Info pemakaian template di strip Overall CAP Rating — hanya
+            // dihitung saat step 3 aktif agar tidak query tiap render.
+            'templateUsage' => $this->activeStep === 3 ? $this->templateUsageData() : null,
         ]);
     }
 }

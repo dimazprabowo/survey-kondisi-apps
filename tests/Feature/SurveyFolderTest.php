@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\SurveyStatus;
 use App\Livewire\Surveys\SurveyManagement;
+use App\Livewire\Surveys\SurveyShow;
 use App\Models\Ship;
 use App\Models\Survey;
 use App\Models\SurveyFolder;
@@ -319,5 +320,27 @@ class SurveyFolderTest extends TestCase
             (string) $folder->id,
             Crypt::decryptString($query['folder'])
         );
+    }
+
+    public function test_back_to_list_from_detail_keeps_folder_context(): void
+    {
+        $folder = SurveyFolder::create(['name' => 'Grup B']);
+        $foldered = $this->makeSurvey('SVY-B1', $folder->id);
+        $unfiled = $this->makeSurvey('SVY-B2');
+
+        // Survey berfolder -> Kembali ke index dengan ?folder=<key terenkripsi>
+        $redirect = Livewire::test(SurveyShow::class, ['survey' => $foldered])
+            ->call('backToList')
+            ->effects['redirect'] ?? '';
+
+        parse_str((string) parse_url($redirect, PHP_URL_QUERY), $query);
+        $this->assertArrayHasKey('folder', $query);
+        $this->assertSame((string) $folder->id, Crypt::decryptString($query['folder']));
+
+        // Survey tanpa folder -> Kembali ke index root (tanpa param)
+        $redirect = Livewire::test(SurveyShow::class, ['survey' => $unfiled])
+            ->call('backToList')
+            ->effects['redirect'] ?? '';
+        $this->assertStringNotContainsString('folder=', $redirect);
     }
 }

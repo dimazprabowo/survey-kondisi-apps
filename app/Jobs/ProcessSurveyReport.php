@@ -26,6 +26,7 @@ class ProcessSurveyReport implements ShouldQueue
     public function __construct(
         public int $reportId,
         public ?int $userId = null,
+        public bool $applyNewTemplate = false,
     ) {}
 
     public function handle(
@@ -39,7 +40,7 @@ class ProcessSurveyReport implements ShouldQueue
 
         $tmpPath = null;
         try {
-            $tmpPath = $builder->build($report);
+            $tmpPath = $builder->build($report, $this->applyNewTemplate);
 
             $contents = file_get_contents($tmpPath);
             if ($contents === false) {

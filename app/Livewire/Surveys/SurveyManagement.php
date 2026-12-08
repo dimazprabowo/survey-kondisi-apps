@@ -3,6 +3,7 @@
 namespace App\Livewire\Surveys;
 
 use App\Enums\SurveyStatus;
+use App\Exports\SurveysCapSummaryExport;
 use App\Exports\SurveysExport;
 use App\Livewire\Traits\HasNotification;
 use App\Livewire\Traits\HasTableSorting;
@@ -12,19 +13,22 @@ use App\Models\SurveyFolder;
 use App\Models\SurveyTemplate;
 use App\Services\SurveyFolderService;
 use App\Services\SurveyService;
+use App\Services\SurveyTemplateService;
 use App\Traits\HasDynamicLike;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 
 class SurveyManagement extends Component
 {
-    use AuthorizesRequests, HasDynamicLike, HasNotification, HasTableSorting, WithPagination;
+    use AuthorizesRequests, HasDynamicLike, HasNotification, HasTableSorting, WithFileUploads, WithPagination;
 
     public $search = '';
 
@@ -67,6 +71,9 @@ class SurveyManagement extends Component
 
     public string $deletingFolderName = '';
 
+    // State modal pilihan export: 'excel' atau 'pdf' (dibuka via open-modal)
+    public string $exportFormat = 'excel';
+
     // State modal pindah survey ke folder ('' = keluarkan ke root)
     public ?int $movingSurveyId = null;
 
@@ -84,6 +91,20 @@ class SurveyManagement extends Component
 
     public string $duplicateFolderId = '';
 
+    // State modal template laporan folder (custom docx per folder)
+    public $folderReportTemplateFile;
+
+    public ?int $uploadingTemplateFolderId = null;
+
+    public string $uploadingTemplateFolderName = '';
+
+    // State modal hapus template laporan folder
+    public bool $showDeleteFolderTemplateModal = false;
+
+    public ?int $deletingTemplateFolderId = null;
+
+    public string $deletingTemplateFolderName = '';
+
     public function mount()
     {
         $this->authorize('viewAny', Survey::class);
@@ -92,6 +113,27 @@ class SurveyManagement extends Component
         $this->folderId = $this->resolveFolderKey();
         if ($this->folderKey && ! $this->folderId) {
             $this->folderKey = null; // ciphertext invalid/folder sudah dihapus
+        }
+        app(SurveyFolderService::class)->failStaleReportTemplateUploads();
+    }
+
+    public function getListeners(): array
+    {
+        // Broadcast status akhir job ProcessReportTemplate — badge template
+        // folder langsung berubah tanpa menunggu wire:poll berikutnya.
+        return ['echo-private:user.'.auth()->id().',ReportTemplateProcessed' => 'handleReportTemplateProcessed'];
+    }
+
+    public function handleReportTemplateProcessed(array $payload): void
+    {
+        if (($payload['owner_class'] ?? null) !== SurveyFolder::class) {
+            return;
+        }
+
+        if (($payload['status'] ?? null) === 'completed') {
+            $this->notifySuccess("Template laporan folder {$payload['name']} selesai diproses.");
+        } else {
+            $this->notifyError("Template laporan folder {$payload['name']} gagal diproses: ".($payload['error'] ?? 'unknown'));
         }
     }
 
@@ -218,6 +260,137 @@ class SurveyManagement extends Component
             $this->notifyError($e->getMessage());
             $this->showDeleteFolderModal = false;
         } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
+    }
+
+    public function openFolderReportTemplateModal($id)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($id);
+            $this->authorize('uploadTemplate', $folder);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk upload template laporan folder.');
+
+            return;
+        }
+
+        $this->uploadingTemplateFolderId = $folder->id;
+        $this->uploadingTemplateFolderName = $folder->name;
+        $this->reset(['folderReportTemplateFile']);
+        $this->resetValidation();
+        $this->dispatch('open-modal', 'folder-report-template-modal');
+    }
+
+    public function closeFolderReportTemplateModal()
+    {
+        $this->reset(['folderReportTemplateFile', 'uploadingTemplateFolderId', 'uploadingTemplateFolderName']);
+        $this->resetValidation();
+        $this->dispatch('close-modal', 'folder-report-template-modal');
+    }
+
+    public function uploadFolderReportTemplate(SurveyFolderService $service)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($this->uploadingTemplateFolderId);
+            $this->authorize('uploadTemplate', $folder);
+            $this->validate([
+                'folderReportTemplateFile' => file_upload_validation_rule('report-template', true),
+            ], [], [
+                'folderReportTemplateFile' => 'file template laporan',
+            ]);
+        } catch (ValidationException $e) {
+            $this->notifyValidationError($e);
+            throw $e;
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk upload template laporan folder.');
+
+            return;
+        }
+
+        try {
+            $service->requestReportTemplateUpload($folder, $this->folderReportTemplateFile, auth()->id());
+            $this->closeFolderReportTemplateModal();
+            $this->notifySuccess("Template laporan folder {$folder->name} sedang diproses.");
+        } catch (\Exception $e) {
+            report($e);
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
+    }
+
+    public function downloadFolderReportTemplate($id, SurveyFolderService $service)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($id);
+            $this->authorize('downloadTemplate', $folder);
+
+            $response = $service->downloadReportTemplate($folder);
+            if (! $response) {
+                $this->notifyWarning('Template laporan folder tidak ditemukan.');
+
+                return null;
+            }
+
+            return $response;
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh template laporan folder.');
+
+            return null;
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+
+            return null;
+        }
+    }
+
+    public function downloadDefaultFolderReportTemplate(SurveyTemplateService $service)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($this->uploadingTemplateFolderId);
+            $this->authorize('downloadTemplate', $folder);
+
+            return $service->downloadDefaultTemplate();
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh template laporan.');
+
+            return null;
+        }
+    }
+
+    public function confirmDeleteFolderReportTemplate($id)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($id);
+            $this->authorize('uploadTemplate', $folder);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk menghapus template laporan folder.');
+
+            return;
+        }
+
+        if (! $folder->hasReportTemplate() && $folder->report_template_path === null) {
+            $this->notifyWarning('Tidak ada template laporan folder untuk dihapus.');
+
+            return;
+        }
+
+        $this->deletingTemplateFolderId = $folder->id;
+        $this->deletingTemplateFolderName = $folder->name;
+        $this->showDeleteFolderTemplateModal = true;
+    }
+
+    public function deleteFolderReportTemplate(SurveyFolderService $service)
+    {
+        try {
+            $folder = SurveyFolder::findOrFail($this->deletingTemplateFolderId);
+            $this->authorize('uploadTemplate', $folder);
+            $service->deleteReportTemplate($folder);
+            $this->showDeleteFolderTemplateModal = false;
+            $this->notifySuccess('Template laporan folder dihapus — survey di folder ini kembali memakai template form/default.');
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk menghapus template laporan folder.');
+        } catch (\Exception $e) {
+            report($e);
             $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
         }
     }
@@ -456,6 +629,67 @@ class SurveyManagement extends Component
         $this->selected = [];
     }
 
+    /**
+     * Buka modal pilihan data export (normal vs ringkasan CAP per tipe kapal).
+     */
+    public function openExportModal(string $format)
+    {
+        $this->authorize($format === 'pdf' ? 'exportPdf' : 'exportExcel', Survey::class);
+        $this->exportFormat = $format;
+        $this->dispatch('open-modal', 'survey-export-modal');
+    }
+
+    /**
+     * Jalankan export sesuai pilihan di modal: 'normal' = flat list seperti
+     * sekarang, 'cap' = executive summary per tipe kapal/template form.
+     */
+    public function runExport(string $mode)
+    {
+        $this->dispatch('close-modal', 'survey-export-modal');
+
+        return match ([$this->exportFormat, $mode]) {
+            ['excel', 'normal'] => $this->exportExcel(),
+            ['excel', 'cap'] => $this->exportCapExcel(),
+            ['pdf', 'normal'] => $this->exportPdf(app(SurveyService::class)),
+            ['pdf', 'cap'] => $this->exportCapPdf(app(SurveyService::class)),
+            default => $this->notifyError('Format export tidak dikenal.'),
+        };
+    }
+
+    public function closeExportModal()
+    {
+        $this->dispatch('close-modal', 'survey-export-modal');
+    }
+
+    public function exportCapExcel()
+    {
+        $this->authorize('exportExcel', Survey::class);
+
+        return (new SurveysCapSummaryExport(
+            $this->search,
+            $this->statusFilter,
+            $this->shipFilter ? (int) $this->shipFilter : null,
+            array_map('intval', $this->selected),
+            $this->folderScope()
+        ))->download('survey-cap-summary-'.now()->format('Y-m-d-His').'.xlsx');
+    }
+
+    public function exportCapPdf(SurveyService $service)
+    {
+        $this->authorize('exportPdf', Survey::class);
+
+        $pdf = Pdf::loadView('exports.surveys-cap-pdf', [
+            'groups' => $service->capSummaryGroups($this->exportScopedSurveys()->get()),
+            'folderName' => $this->folderId ? SurveyFolder::find($this->folderId)?->name : null,
+        ]);
+        $pdf->setPaper('a4', 'landscape');
+
+        return response()->streamDownload(
+            fn () => print ($pdf->output()),
+            'survey-cap-summary-'.now()->format('Y-m-d-His').'.pdf'
+        );
+    }
+
     public function exportExcel()
     {
         $this->authorize('exportExcel', Survey::class);
@@ -469,19 +703,27 @@ class SurveyManagement extends Component
         ))->download('survey-'.now()->format('Y-m-d-His').'.xlsx');
     }
 
+    /**
+     * Query survey mengikuti filter halaman + scope folder + seleksi —
+     * dipakai bersama export PDF normal dan ringkasan CAP.
+     */
+    protected function exportScopedSurveys(): Builder
+    {
+        $query = Survey::with(['ship:id,name,code,year_built,ship_type', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
+        app(SurveyService::class)->applyFilters($query, $this->search, $this->statusFilter, $this->shipFilter ? (int) $this->shipFilter : null);
+
+        return $query
+            ->when($this->folderScope() === false, fn ($q) => $q->whereNull('survey_folder_id'))
+            ->when(is_int($this->folderScope()), fn ($q) => $q->where('survey_folder_id', $this->folderScope()))
+            ->when($this->selected !== [], fn ($q) => $q->whereIn('id', array_map('intval', $this->selected)))
+            ->latest('survey_date');
+    }
+
     public function exportPdf(SurveyService $service)
     {
         $this->authorize('exportPdf', Survey::class);
 
-        $query = Survey::with(['ship:id,name,code,year_built', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
-        $service->applyFilters($query, $this->search, $this->statusFilter, $this->shipFilter ? (int) $this->shipFilter : null);
-
-        $surveys = $query
-            ->when($this->folderScope() === false, fn ($q) => $q->whereNull('survey_folder_id'))
-            ->when(is_int($this->folderScope()), fn ($q) => $q->where('survey_folder_id', $this->folderScope()))
-            ->when($this->selected !== [], fn ($q) => $q->whereIn('id', array_map('intval', $this->selected)))
-            ->latest('survey_date')
-            ->get();
+        $surveys = $this->exportScopedSurveys()->get();
 
         $pdf = Pdf::loadView('exports.surveys-pdf', [
             'surveys' => $surveys,

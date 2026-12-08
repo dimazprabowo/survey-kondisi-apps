@@ -371,6 +371,41 @@ class SurveySnapshotTest extends TestCase
         $this->assertArrayNotHasKey('scores', $response);
     }
 
+    public function test_locked_item_score_labels_propagate_to_group(): void
+    {
+        // Item kedua segrup -> tipe terkunci, tapi label skor tetap bisa
+        // diedit dan berlaku ke semua item skor dalam grup (kolom per grup).
+        $item2 = SurveyItem::create([
+            'survey_item_group_id' => $this->itemGroup->id,
+            'name' => 'Item Kedua',
+            'item_type' => 'score',
+            'score_labels' => ['C', 'V'],
+            'order_num' => 2,
+        ]);
+
+        $survey = $this->createSurvey();
+        $this->actingAs(User::factory()->create());
+        Gate::before(fn () => true);
+
+        $component = Livewire::test(SurveyForm::class, ['survey' => $survey])
+            ->call('toggleEditStructure')
+            ->call('openEditNode', 'item', $this->item->id);
+
+        $this->assertTrue($component->get('nodeTypeLocked'));
+        $this->assertSame('C, V', $component->get('nodeScoreLabels'));
+
+        $component->set('nodeScoreLabels', 'X, Y, Z')->call('saveNode');
+
+        $items = $component->get('structureTree')['categories'][0]['subCategories'][0]['itemGroups'][0]['items'];
+        $this->assertSame(['X', 'Y', 'Z'], $items[0]['score_labels']);
+        $this->assertSame(['X', 'Y', 'Z'], $items[1]['score_labels']);
+
+        // Response tiap item di-realign ke label baru
+        $responses = $component->get('responses');
+        $this->assertSame(['X' => '', 'Y' => '', 'Z' => ''], $responses[$this->item->id]['scores']);
+        $this->assertSame(['X' => '', 'Y' => '', 'Z' => ''], $responses[$item2->id]['scores']);
+    }
+
     public function test_add_category_and_sub_category_to_empty_structure(): void
     {
         $survey = $this->createSurvey();

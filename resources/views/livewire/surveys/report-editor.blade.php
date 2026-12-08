@@ -126,7 +126,7 @@
             </li>
             <li class="text-gray-400 dark:text-gray-600">/</li>
             <li>
-                <a href="{{ route('surveys.index') }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey</a>
+                <a href="{{ $this->indexUrl() }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey</a>
             </li>
             <li class="text-gray-400 dark:text-gray-600">/</li>
             <li>
@@ -164,6 +164,26 @@
             @endif
         </div>
     </div>
+
+    @if($staleTemplateAt)
+        <div class="mb-6 overflow-hidden rounded-lg border border-amber-300 bg-amber-50 shadow-sm dark:border-amber-700 dark:bg-amber-900/20">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3 sm:px-5">
+                <div class="flex flex-1 items-center gap-3">
+                    <svg class="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                    </svg>
+                    <p class="text-sm text-amber-800 dark:text-amber-200">
+                        Template laporan diperbarui <span class="font-semibold">{{ $staleTemplateAt->format('d/m/Y H:i') }}</span>
+                        — setelah file DOCX ini digenerate. Regenerate biasa tetap memakai template saat ini;
+                        klik Terapkan untuk beralih ke template terbaru.
+                    </p>
+                </div>
+                <x-loading-button type="button" wire:click.preserve-scroll="prepareApplyTemplate" target="prepareApplyTemplate,applyTemplate" variant="warning" size="sm" loadingText="Memproses...">
+                    Terapkan
+                </x-loading-button>
+            </div>
+        </div>
+    @endif
 
     @if($report->file_status === \App\Enums\FileStatus::Processing)
         <div wire:poll.3s.preserve-scroll="refreshStatus" class="mb-6 overflow-hidden rounded-lg border border-blue-200 bg-white shadow-sm dark:border-blue-800 dark:bg-gray-800">
@@ -420,15 +440,50 @@
                         untuk menilai kewajaran kondisi kapal relatif terhadap populasi kapal dengan
                         rentang umur yang sama.
                     </p>
-                    @if(extension_loaded('gd'))
-                        <img src="{{ route('surveys.report.benchmark', $survey) }}" loading="lazy"
-                            alt="Grafik benchmark Overall CAP vs umur kapal"
-                            class="mx-auto my-3 w-full max-w-md rounded border border-gray-200 dark:border-gray-600">
-                    @else
-                        <div class="mx-auto my-3 max-w-md rounded border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700/40 py-10 text-center text-xs text-gray-400 dark:text-gray-500" style="{{ $sans }}">
-                            Grafik benchmark Overall CAP vs Umur Kapal — dibuat otomatis saat generate
+                    <div class="mx-auto my-3 max-w-md">
+                        {{-- Kontrol editor: generate grafik terpisah + pilihan sertakan di dokumen --}}
+                        <div class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/40 px-2.5 py-1.5" style="{{ $sans }}">
+                            <div class="flex items-center gap-2">
+                                @can('survey_reports_update')
+                                    <x-toggle-switch wire:click="toggleBenchmarkChart" :active="$report->include_benchmark_chart" target="toggleBenchmarkChart" wire:key="toggle-benchmark-chart" title="Sertakan grafik di dokumen Word" />
+                                    <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Sertakan di dokumen Word</span>
+                                @else
+                                    <span class="text-xs font-medium {{ $report->include_benchmark_chart ? 'text-emerald-600 dark:text-emerald-400' : 'text-gray-400 dark:text-gray-500' }}">
+                                        {{ $report->include_benchmark_chart ? 'Disertakan di dokumen Word' : 'Tidak disertakan di dokumen Word' }}
+                                    </span>
+                                @endcan
+                            </div>
+                            <div class="flex items-center gap-1">
+                                @can('survey_reports_generate')
+                                    <x-loading-button wire:click="generateBenchmarkChart" target="generateBenchmarkChart" variant="secondary" size="xs" loadingText="Membuat..." title="Generate grafik dari data survey terkini" wire:key="btn-benchmark-generate">
+                                        <x-slot:icon>
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/>
+                                        </x-slot:icon>
+                                        Generate Grafik
+                                    </x-loading-button>
+                                @endcan
+                                @if($report->benchmark_chart_path)
+                                    @can('survey_reports_view')
+                                        <x-loading-button wire:click="downloadBenchmarkChart" target="downloadBenchmarkChart" variant="icon-blue" icon="download" wire:key="btn-benchmark-download" title="Unduh grafik benchmark (PNG)" />
+                                    @endcan
+                                @endif
+                            </div>
                         </div>
-                    @endif
+                        @if(extension_loaded('gd'))
+                            <img src="{{ route('surveys.report.benchmark', $survey) }}" loading="lazy"
+                                alt="Grafik benchmark Overall CAP vs umur kapal"
+                                class="w-full rounded border border-gray-200 dark:border-gray-600 {{ $report->include_benchmark_chart ? '' : 'opacity-40' }}">
+                        @else
+                            <div class="w-full rounded border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-700/40 py-10 text-center text-xs text-gray-400 dark:text-gray-500" style="{{ $sans }}">
+                                Grafik benchmark Overall CAP vs Umur Kapal — dibuat otomatis saat generate
+                            </div>
+                        @endif
+                        @if($report->benchmark_chart_name)
+                            <p class="mt-1.5 text-[11px] leading-4 text-gray-400 dark:text-gray-500" style="{{ $sans }}">
+                                {{ $report->benchmark_chart_name }} &middot; {{ number_format(($report->benchmark_chart_size ?? 0) / 1024, 0) }} KB &middot; digenerate {{ $report->benchmark_chart_generated_at?->format('d/m/Y H:i') }}
+                            </p>
+                        @endif
+                    </div>
                     <p class="text-justify">
                         Grafik diatas menunjukan posisi {{ $ship?->name ?? '-' }} terhadap data kapal
                         pembanding yang telah diinspeksi oleh PT. Biro Klasifikasi Indonesia pada tahun
@@ -817,18 +872,13 @@
                         $catAvg = $this->categoryAvg($cat);
                         $groups = $cat->subCategories->flatMap(fn ($sc) => $sc->itemGroups);
                         $categorySlotCount = 3;
-                        $standardLabels = ['C' => 'Coating', 'V' => 'Visual', 'F' => 'Function', 'M' => 'Maintenance'];
                         $usedLabels = $groups->flatMap(fn ($group) => $group->items)
-                            ->flatMap(fn ($item) => $item->score_labels ?? [])
-                            ->unique();
-                        $hasLongLabels = $usedLabels->contains(fn ($label) => mb_strlen((string) $label) > 3);
+                            ->flatMap(fn ($item) => $item->score_labels ?? []);
+                        $hasLongLabels = $usedLabels->contains(fn ($label) => mb_strlen(score_label_key((string) $label)) > 3);
                         $colWidths = $hasLongLabels
                             ? [7.75, 8.77, 3.76, 44.15, 8.50, 8.50, 9.50, 8.50]
                             : [7.75, 8.77, 3.76, 41.15, 6.38, 6.67, 13.26, 11.69];
-                        $legend = collect($standardLabels)
-                            ->filter(fn ($description, $label) => $usedLabels->contains($label))
-                            ->map(fn ($description, $label) => $label.'= '.$description)
-                            ->implode('    ');
+                        $legend = score_legend($usedLabels);
                     @endphp
                     <section class="mt-8 first:mt-6" wire:key="bab3-cat-{{ $cat->id }}"
                         x-cloak
@@ -878,7 +928,7 @@
                                                 $isInventory = $ig->items->every(fn ($item) => $item->item_type === \App\Enums\SurveyItemType::Inventory);
                                                 $groupLabels = $isInventory
                                                     ? collect(['Qty', 'Specification'])
-                                                    : $ig->items->flatMap(fn ($item) => $item->score_labels ?? [])->unique()->values();
+                                                    : $ig->items->flatMap(fn ($item) => $item->score_labels ?? [])->map(fn ($l) => score_label_key((string) $l))->unique()->values();
                                                 if ($groupLabels->isEmpty()) {
                                                     $groupLabels = collect(['C', 'V']);
                                                 }
@@ -1139,6 +1189,12 @@
     <x-confirm-modal
         name="report-regenerate-modal"
         eventName="confirm-report-regenerate"
+        type="warning"
+    />
+
+    <x-confirm-modal
+        name="report-apply-template-modal"
+        eventName="confirm-report-apply-template"
         type="warning"
     />
 </div>

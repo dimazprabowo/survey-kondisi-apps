@@ -210,7 +210,7 @@
                                                     <x-text-input wire:model="categories.{{ $catIndex }}.sub_categories.{{ $subIndex }}.item_groups.{{ $igIndex }}.name" type="text" class="block w-full" placeholder="Nama item group" />
                                                     <x-input-error :messages="$errors->get('categories.'.$catIndex.'.sub_categories.'.$subIndex.'.item_groups.'.$igIndex.'.name')" class="mt-1" />
                                                 </div>
-                                                <x-loading-button wire:click="removeItemGroup({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }})" target="removeItemGroup({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }})" variant="icon-red" icon="delete" wire:key="ig-del-{{ $catIndex }}-{{ $subIndex }}-{{ $igIndex }}" title="Hapus Item Group" />
+                                                <x-loading-button wire:click="confirmRemoveItemGroup({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }})" target="confirmRemoveItemGroup({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }})" variant="icon-red" icon="delete" wire:key="ig-del-{{ $catIndex }}-{{ $subIndex }}-{{ $igIndex }}" title="Hapus Item Group" />
                                             </div>
 
                                             <!-- Items -->
@@ -230,7 +230,7 @@
                                                                 <x-loading-button wire:click="moveItemDown({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" target="moveItemDown({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" variant="icon-gray" icon="arrow-down" wire:key="item-down-{{ $catIndex }}-{{ $subIndex }}-{{ $igIndex }}-{{ $itemIndex }}" title="Turun" class="!p-1" :disabled="$itemIndex === count($itemGroup['items']) - 1" />
                                                             </div>
                                                             <span class="text-xs text-gray-400 dark:text-gray-500">{{ to_letter($itemIndex + 1) }}.</span>
-                                                            <x-loading-button wire:click="removeItem({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" target="removeItem({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" variant="icon-red" icon="delete" wire:key="item-del-{{ $catIndex }}-{{ $subIndex }}-{{ $igIndex }}-{{ $itemIndex }}" title="Hapus Item" class="ml-auto" />
+                                                            <x-loading-button wire:click="confirmRemoveItem({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" target="confirmRemoveItem({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }})" variant="icon-red" icon="delete" wire:key="item-del-{{ $catIndex }}-{{ $subIndex }}-{{ $igIndex }}-{{ $itemIndex }}" title="Hapus Item" class="ml-auto" />
                                                         </div>
                                                         <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
                                                             <div class="sm:col-span-6">
@@ -248,11 +248,11 @@
                                                             </div>
                                                             <div class="sm:col-span-3">
                                                                 @if(($item['item_type'] ?? 'score') === 'score')
-                                                                    <label class="block text-xs text-gray-500 dark:text-gray-400 mb-0.5">Score Labels (pisah koma)</label>
+                                                                    <label class="block text-xs text-gray-500 dark:text-gray-400 mb-0.5" title="Format KODE=Deskripsi untuk legenda laporan">Score Labels (pisah koma)</label>
                                                                     <x-text-input
                                                                         value="{{ implode(', ', $item['score_labels'] ?? ['C', 'V']) }}"
                                                                         wire:blur="updateScoreLabels({{ $catIndex }}, {{ $subIndex }}, {{ $igIndex }}, {{ $itemIndex }}, $event.target.value)"
-                                                                        type="text" class="block w-full" placeholder="C, V" />
+                                                                        type="text" class="block w-full" placeholder="C, V=Visual" />
                                                                 @endif
                                                             </div>
                                                             @if(($item['item_type'] ?? 'score') === 'score')
@@ -317,4 +317,10 @@
 
     <!-- Confirm Remove Sub-category Modal -->
     <x-confirm-modal eventName="confirm-remove-sub" />
+
+    <!-- Confirm Remove Item Group Modal -->
+    <x-confirm-modal eventName="confirm-remove-item-group" />
+
+    <!-- Confirm Remove Item Modal -->
+    <x-confirm-modal eventName="confirm-remove-item" />
 </div>

@@ -2,6 +2,7 @@
 
 use App\Enums\CapRating;
 use App\Helpers\ConfigHelper;
+use App\Models\SurveyFolder;
 use App\Services\FileStorageService;
 use Carbon\Carbon;
 
@@ -256,6 +257,21 @@ if (! function_exists('to_letter')) {
     }
 }
 
+if (! function_exists('survey_index_url')) {
+    /**
+     * URL halaman index Survey Kondisi dengan konteks folder aktif
+     * (query ?folder=<route key terenkripsi>) agar tombol "Kembali"
+     * dan breadcrumb dari detail/form/report kembali ke dalam
+     * folder tempat survey berada, bukan ke daftar utama (root).
+     */
+    function survey_index_url(?SurveyFolder $folder): string
+    {
+        return $folder
+            ? route('surveys.index', ['folder' => $folder->getRouteKey()])
+            : route('surveys.index');
+    }
+}
+
 if (! function_exists('survey_score_badge_class')) {
     /**
      * Get the Tailwind badge class for a survey CAP score.
@@ -264,5 +280,90 @@ if (! function_exists('survey_score_badge_class')) {
     function survey_score_badge_class(?float $score): string
     {
         return (CapRating::fromScore($score) ?? CapRating::Cap4)->badgeClass();
+    }
+}
+
+if (! function_exists('score_label_key')) {
+    /**
+     * Kode kolom dari entry label skor. Entry boleh "KODE" atau "KODE=Deskripsi"
+     * — key dipakai untuk header kolom, kunci array scores, dan lebar kolom.
+     */
+    function score_label_key(string $label): string
+    {
+        return trim(explode('=', $label, 2)[0]);
+    }
+}
+
+if (! function_exists('score_label_desc')) {
+    /**
+     * Deskripsi eksplisit dari entry "KODE=Deskripsi"; null bila hanya "KODE".
+     */
+    function score_label_desc(string $label): ?string
+    {
+        $parts = explode('=', $label, 2);
+
+        return isset($parts[1]) && trim($parts[1]) !== '' ? trim($parts[1]) : null;
+    }
+}
+
+if (! function_exists('score_label_descriptions')) {
+    /**
+     * Map key -> deskripsi legenda dari daftar entry label skor.
+     * Deskripsi eksplisit ("KODE=Desc") menang; tanpa desc fallback ke map
+     * bawaan C/V/F/M; kode tak dikenal tanpa desc dipetakan ke key-nya sendiri
+     * (legenda "Z= Z").
+     */
+    function score_label_descriptions(iterable $labels): array
+    {
+        $defaults = ['C' => 'Coating', 'V' => 'Visual', 'F' => 'Function', 'M' => 'Maintenance'];
+        $map = [];
+
+        foreach ($labels as $label) {
+            $key = score_label_key((string) $label);
+            if ($key === '') {
+                continue;
+            }
+            $map[$key] = score_label_desc((string) $label) ?? $defaults[$key] ?? $key;
+        }
+
+        return $map;
+    }
+}
+
+if (! function_exists('score_legend')) {
+    /**
+     * Teks legenda BAB III, mis. "C= Coating    V= Visual". Single source of
+     * truth untuk builder DOCX dan preview report-editor.
+     */
+    function score_legend(iterable $labels): string
+    {
+        return collect(score_label_descriptions($labels))
+            ->map(fn ($desc, $key) => $key.'= '.$desc)
+            ->implode('    ');
+    }
+}
+
+if (! function_exists('score_labels_parse')) {
+    /**
+     * Parse input label skor "C, V=Visual" -> ['C', 'V=Visual'].
+     * Normalisasi spasi di sekitar '=' dan dedupe by key; fallback ['C', 'V'].
+     */
+    function score_labels_parse(string $raw): array
+    {
+        $labels = [];
+        foreach (explode(',', $raw) as $token) {
+            $token = trim($token);
+            if ($token === '') {
+                continue;
+            }
+            $key = score_label_key($token);
+            $desc = score_label_desc($token);
+            if ($key === '') {
+                continue;
+            }
+            $labels[$key] = $desc !== null ? $key.'='.$desc : $key;
+        }
+
+        return array_values($labels) ?: ['C', 'V'];
     }
 }

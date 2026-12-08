@@ -7,6 +7,7 @@ use App\Enums\SurveyItemType;
 use App\Models\SurveyReport;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PhpOffice\PhpWord\Settings;
 use PhpOffice\PhpWord\TemplateProcessor;
 
@@ -36,12 +37,9 @@ class SurveyReportDocxBuilder
      *
      * @throws \RuntimeException
      */
-    public function build(SurveyReport $report): string
+    public function build(SurveyReport $report, bool $refreshTemplate = false): string
     {
-        $templatePath = storage_path(self::TEMPLATE_PATH);
-        if (! is_file($templatePath)) {
-            throw new \RuntimeException('Template laporan tidak ditemukan: '.$templatePath);
-        }
+        $template = $this->resolveTemplatePath($report, $refreshTemplate);
 
         $data = $this->reportService->buildReportData($report);
 
@@ -49,16 +47,116 @@ class SurveyReportDocxBuilder
         // karakter &, <, > pada data (mis. "MAN B&W 9L27/38") merusak document.xml.
         Settings::setOutputEscapingEnabled(true);
 
-        $tp = new TemplateProcessor($templatePath);
-        $this->fillScalars($tp, $data);
-        $this->fillBenchmarkChart($tp, $data);
-
         $tmpFile = tempnam(sys_get_temp_dir(), 'report_').'.docx';
-        $tp->saveAs($tmpFile);
 
-        $this->injectBlocks($tmpFile, $data);
+        try {
+            $tp = new TemplateProcessor($template['path']);
+            $this->fillScalars($tp, $data);
+            $this->fillBenchmarkChart($tp, $data);
+            $tp->saveAs($tmpFile);
+
+            $this->injectBlocks($tmpFile, $data);
+        } finally {
+            if ($template['is_temp'] && is_file($template['path'])) {
+                @unlink($template['path']);
+            }
+        }
 
         return $tmpFile;
+    }
+
+    /**
+     * Template DOCX yang dipakai generate, urutan prioritas:
+     *  1. Custom milik folder survey (diupload via kartu folder di
+     *     halaman Survey Kondisi) — menimpa template form.
+     *  2. Custom milik jenis template form survey (Master Data > Template
+     *     Survey).
+     *  3. Template default bawaan sistem.
+     *
+     * @return array{path: string, is_temp: bool}
+     */
+    protected function resolveTemplatePath(SurveyReport $report, bool $refreshTemplate = false): array
+    {
+        // Snapshot tersimpan dipakai oleh regenerate biasa — template yang
+        // disematkan ke report ini tidak berubah meski upstream diupload ulang.
+        if (! $refreshTemplate) {
+            $snapshot = app(FileStorageService::class)->localPath($report->report_template_path);
+            if ($snapshot) {
+                return $snapshot;
+            }
+        }
+
+        $resolved = $this->resolveEffectiveTemplatePath($report);
+        $this->storeTemplateSnapshot($report, $resolved['path']);
+
+        return $resolved;
+    }
+
+    /**
+     * Template efektif saat ini, prioritas: folder > template form > default.
+     *
+     * @return array{path: string, is_temp: bool}
+     */
+    protected function resolveEffectiveTemplatePath(SurveyReport $report): array
+    {
+        $folder = $report->survey?->folder;
+
+        if ($folder) {
+            $custom = app(SurveyFolderService::class)->reportTemplateLocalPath($folder);
+            if ($custom && is_file($custom['path'])) {
+                return $custom;
+            }
+        }
+
+        $template = $report->survey?->template;
+
+        if ($template) {
+            $custom = app(SurveyTemplateService::class)->reportTemplateLocalPath($template);
+            if ($custom && is_file($custom['path'])) {
+                return $custom;
+            }
+        }
+
+        $templatePath = storage_path(self::TEMPLATE_PATH);
+        if (! is_file($templatePath)) {
+            throw new \RuntimeException('Template laporan tidak ditemukan: '.$templatePath);
+        }
+
+        return ['path' => $templatePath, 'is_temp' => false];
+    }
+
+    /**
+     * Salin template yang baru dipakai generate ke storage report sebagai
+     * snapshot — file sumber bisa dihapus/diganti upload berikutnya.
+     */
+    protected function storeTemplateSnapshot(SurveyReport $report, string $localPath): void
+    {
+        if (! $report->exists) {
+            return;
+        }
+
+        $storage = app(FileStorageService::class);
+        $contents = file_get_contents($localPath);
+        if ($contents === false) {
+            return;
+        }
+
+        $stored = $storage->storeContent(
+            $contents,
+            'survey-reports',
+            [$report->survey?->ship?->name ?? 'kapal'],
+            'template-'.$report->id.'-'.Str::random(8).'.docx'
+        );
+
+        $oldPath = $report->report_template_path;
+        $report->update([
+            'report_template_path' => $stored['path'],
+            'report_template_applied_at' => now(),
+        ]);
+
+        if ($oldPath && $oldPath !== $stored['path']) {
+            $storage->delete($oldPath);
+        }
     }
 
     // =================================================================
@@ -119,14 +217,47 @@ class SurveyReportDocxBuilder
 
     protected function fillBenchmarkChart(TemplateProcessor $tp, array $data): void
     {
-        $chartPath = $this->renderBenchmarkChart($data['benchmark']);
-        if ($chartPath) {
-            $tp->setImageValue('benchmark_chart', [
-                'path' => $chartPath,
-                'width' => 480,
-                'height' => 300,
-                'ratio' => false,
-            ]);
+        $report = $data['report'];
+
+        // User dapat memilih untuk tidak menyertakan grafik di dokumen —
+        // placeholder ${benchmark_chart} dikosongkan agar tidak tersisa.
+        // Hanya nilai false eksplisit yang mengecualikan: instance tanpa
+        // atribut ter-load (stale/partial select) tetap disertakan seperti
+        // perilaku lama (grafik selalu masuk dokumen).
+        if ($report->include_benchmark_chart === false) {
+            $tp->setValue('benchmark_chart', '');
+
+            return;
+        }
+
+        $chartPath = null;
+        $isTemp = false;
+        $stored = app(SurveyReportService::class)->benchmarkChartLocalPath($report);
+        if ($stored) {
+            $chartPath = $stored['path'];
+            $isTemp = $stored['is_temp'];
+        } else {
+            // Report yang belum punya file grafik tersimpan tetap menyertakan
+            // grafik hasil render langsung (kompatibel report lama).
+            $chartPath = $this->renderBenchmarkChart($data['benchmark']);
+            $isTemp = $chartPath !== null;
+        }
+
+        if (! $chartPath) {
+            $tp->setValue('benchmark_chart', '');
+
+            return;
+        }
+
+        $tp->setImageValue('benchmark_chart', [
+            'path' => $chartPath,
+            'width' => 480,
+            'height' => 300,
+            'ratio' => false,
+        ]);
+
+        if ($isTemp) {
+            @unlink($chartPath);
         }
     }
 
@@ -572,7 +703,7 @@ class SurveyReportDocxBuilder
                 ->flatMap(fn ($sc) => $sc->itemGroups)
                 ->flatMap(fn ($group) => $group->items)
                 ->flatMap(fn ($item) => $item->score_labels ?? [])
-                ->contains(fn ($label) => mb_strlen((string) $label) > 3);
+                ->contains(fn ($label) => mb_strlen(score_label_key((string) $label)) > 3);
             $widths = $hasLongLabels
                 ? [7.75, 8.77, 3.76, 44.15, 8.50, 8.50, 9.50, 8.50]
                 : [7.75, 8.77, 3.76, 41.15, 6.38, 6.67, 13.26, 11.69];
@@ -946,6 +1077,7 @@ class SurveyReportDocxBuilder
         $labels = $group->items
             ->filter(fn ($item) => $item->item_type === SurveyItemType::Score)
             ->flatMap(fn ($item) => $item->score_labels ?? [])
+            ->map(fn ($label) => score_label_key((string) $label))
             ->unique()
             ->values()
             ->all();
@@ -975,22 +1107,18 @@ class SurveyReportDocxBuilder
 
     /**
      * Legend label skor di atas tabel kategori, mis. "C= Coating   V= Visual".
+     * Entry "KODE=Deskripsi" supplies its own description; bare codes fall back
+     * to the built-in C/V/F/M map (see score_legend()).
      */
     protected function scoreLegend(object $cat): string
     {
-        $map = ['C' => 'Coating', 'V' => 'Visual', 'F' => 'Function', 'M' => 'Maintenance'];
-
         $usedLabels = $cat->subCategories
             ->flatMap(fn ($sc) => $sc->itemGroups)
             ->flatMap(fn ($ig) => $ig->items)
             ->filter(fn ($item) => $item->item_type === SurveyItemType::Score)
-            ->flatMap(fn ($item) => $item->score_labels ?? [])
-            ->unique();
+            ->flatMap(fn ($item) => $item->score_labels ?? []);
 
-        return collect(array_keys($map))
-            ->filter(fn ($label) => $usedLabels->contains($label))
-            ->map(fn ($label) => $label.'= '.$map[$label])
-            ->implode('    ');
+        return score_legend($usedLabels);
     }
 
     // -----------------------------------------------------------------

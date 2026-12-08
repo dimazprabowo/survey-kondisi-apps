@@ -6,12 +6,17 @@ use App\Enums\FileStatus;
 use App\Jobs\ProcessSurveyReport;
 use App\Jobs\ProcessSurveyReportDocumentation;
 use App\Models\Survey;
+use App\Models\SurveyFolder;
 use App\Models\SurveyGroupNote;
 use App\Models\SurveyReport;
 use App\Models\SurveyReportDocumentation;
 use App\Models\SurveyResponse;
+use App\Models\SurveyTemplate;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class SurveyReportService
 {
@@ -97,14 +102,14 @@ class SurveyReportService
     /**
      * Tandai report sedang diproses lalu dispatch job generate DOCX.
      */
-    public function requestGenerate(SurveyReport $report, ?int $userId = null): SurveyReport
+    public function requestGenerate(SurveyReport $report, ?int $userId = null, bool $applyNewTemplate = false): SurveyReport
     {
         $report->update([
             'file_status' => FileStatus::Processing,
             'file_error' => null,
         ]);
 
-        ProcessSurveyReport::dispatch($report->id, $userId);
+        ProcessSurveyReport::dispatch($report->id, $userId, $applyNewTemplate);
 
         return $report;
     }
@@ -154,7 +159,66 @@ class SurveyReportService
         });
     }
 
-    protected function markGeneratedFileOutdated(SurveyReport $report): void
+    /**
+     * Timestamp template laporan efektif (folder → template form) yang lebih
+     * baru dari file hasil generate — null bila file masih baru. Template
+     * default tidak ikut dicek: perubahannya ditandai via generator_version.
+     */
+    public function staleReportTemplateAt(SurveyReport $report): ?Carbon
+    {
+        if ($report->file_status !== FileStatus::Completed || ! $report->file_processed_at) {
+            return null;
+        }
+
+        $processedAt = $this->effectiveReportTemplateOwner($report->survey)?->report_template_processed_at;
+        // Basis perbandingan = kapan snapshot template disematkan ke report,
+        // bukan file_processed_at — regenerate biasa (tanpa Terapkan) tetap
+        // menampilkan banner karena template baru belum diterapkan.
+        $appliedAt = $report->report_template_applied_at ?? $report->file_processed_at;
+
+        return $processedAt && $processedAt->gt($appliedAt) ? $processedAt : null;
+    }
+
+    /**
+     * Owner template laporan efektif — prioritas sama dengan resolusi
+     * DocxBuilder: folder custom > template form custom > null (default).
+     */
+    protected function effectiveReportTemplateOwner(?Survey $survey): SurveyFolder|SurveyTemplate|null
+    {
+        $folder = $survey?->folder;
+        if ($folder?->hasReportTemplate()) {
+            return $folder;
+        }
+
+        $template = $survey?->template;
+
+        return $template?->hasReportTemplate() ? $template : null;
+    }
+
+    /**
+     * Info template laporan yang akan dipakai generate untuk survey ini —
+     * nama file + label sumber (untuk tampilan di form/editor).
+     */
+    public function effectiveReportTemplateInfo(Survey $survey): array
+    {
+        $owner = $this->effectiveReportTemplateOwner($survey);
+
+        if ($owner instanceof SurveyFolder) {
+            return ['name' => $owner->report_template_name ?? '-', 'source' => 'Folder: '.$owner->name];
+        }
+
+        if ($owner) {
+            return ['name' => $owner->report_template_name ?? '-', 'source' => 'Template Form'];
+        }
+
+        return ['name' => 'Bawaan sistem', 'source' => 'Default'];
+    }
+
+    /**
+     * Tandai file hasil generate basi (dipanggil juga dari SurveyService
+     * saat snapshot struktur survey diterapkan ulang).
+     */
+    public function markGeneratedFileOutdated(SurveyReport $report): void
     {
         $report->file_status = null;
         $report->file_error = null;
@@ -178,6 +242,113 @@ class SurveyReportService
             $this->activeFilePath($report),
             $this->activeFileName($report)
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Grafik benchmark (umur kapal vs CAP rating)
+    // ------------------------------------------------------------------
+
+    /**
+     * Render grafik benchmark dari data survey terkini lalu simpan sebagai
+     * file permanen report — menggantikan file lama. Karena isi dokumen
+     * berubah, DOCX hasil generate lama ditandai outdated.
+     */
+    public function generateBenchmarkChart(SurveyReport $report): SurveyReport
+    {
+        $png = app(SurveyReportDocxBuilder::class)->renderBenchmarkChartPng(
+            $this->benchmarkData($report->survey)
+        );
+
+        if ($png === null) {
+            throw new \RuntimeException('Grafik benchmark tidak dapat dibuat (ekstensi GD tidak tersedia).');
+        }
+
+        $storage = app(FileStorageService::class);
+        $shipName = $report->survey?->shipSnapshotValue('name') ?? 'kapal';
+        $stored = $storage->storeContent(
+            $png,
+            'survey-report-benchmark',
+            [$shipName],
+            'benchmark-'.Str::slug($shipName).'.png'
+        );
+
+        $oldPath = $report->benchmark_chart_path;
+        $report->fill([
+            'benchmark_chart_path' => $stored['path'],
+            'benchmark_chart_name' => $stored['name'],
+            'benchmark_chart_size' => $stored['size'],
+            'benchmark_chart_generated_at' => now(),
+        ]);
+        $this->markGeneratedFileOutdated($report);
+        $report->save();
+
+        if ($oldPath && $oldPath !== $stored['path']) {
+            $storage->delete($oldPath);
+        }
+
+        return $report;
+    }
+
+    /**
+     * Ubah preferensi apakah grafik benchmark disertakan di dokumen Word.
+     * Perubahan preferensi membuat DOCX hasil generate lama outdated.
+     */
+    public function setBenchmarkChartIncluded(SurveyReport $report, bool $included): void
+    {
+        if ($report->include_benchmark_chart === $included) {
+            return;
+        }
+
+        $report->include_benchmark_chart = $included;
+        $this->markGeneratedFileOutdated($report);
+        $report->save();
+    }
+
+    /**
+     * Response download untuk file grafik benchmark tersimpan.
+     * Null bila grafik belum pernah digenerate / file hilang.
+     */
+    public function downloadBenchmarkChart(SurveyReport $report)
+    {
+        $storage = app(FileStorageService::class);
+
+        if (! $storage->exists($report->benchmark_chart_path)) {
+            return null;
+        }
+
+        return $storage->download(
+            $report->benchmark_chart_path,
+            $report->benchmark_chart_name ?: 'benchmark-chart.png'
+        );
+    }
+
+    /**
+     * Path lokal file grafik tersimpan — untuk pemakaian builder DOCX.
+     * Disk remote (S3) disalin ke file temp; caller meng-unlink bila
+     * is_temp true. Null bila belum ada file / file hilang.
+     *
+     * @return array{path: string, is_temp: bool}|null
+     */
+    public function benchmarkChartLocalPath(SurveyReport $report): ?array
+    {
+        $path = $report->benchmark_chart_path;
+        if (! $path) {
+            return null;
+        }
+
+        $disk = file_disk();
+        if (! Storage::disk($disk)->exists($path)) {
+            return null;
+        }
+
+        if (in_array($disk, ['local', 'public'], true)) {
+            return ['path' => Storage::disk($disk)->path($path), 'is_temp' => false];
+        }
+
+        $tmp = tempnam(sys_get_temp_dir(), 'bench_chart_').'.png';
+        file_put_contents($tmp, Storage::disk($disk)->get($path));
+
+        return ['path' => $tmp, 'is_temp' => true];
     }
 
     public function generateReportNumber(): string

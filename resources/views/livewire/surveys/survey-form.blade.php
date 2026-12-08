@@ -351,7 +351,7 @@
     <nav class="mb-6 flex items-center justify-between gap-4" aria-label="Breadcrumb">
         <ol class="flex items-center space-x-2 text-sm min-w-0">
             <li>
-                <a href="{{ route('surveys.index') }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey Kondisi</a>
+                <a href="{{ $this->indexUrl() }}" wire:navigate class="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300">Survey Kondisi</a>
             </li>
             <li class="text-gray-400 dark:text-gray-600">/</li>
             <li class="text-gray-900 dark:text-white font-medium">{{ $editMode ? 'Edit' : 'Buat' }}</li>
@@ -373,6 +373,30 @@
             </div>
         @endif
     </nav>
+
+    @php
+        $structureOutdatedAt = $this->structureSnapshotOutdatedAt;
+    @endphp
+    @if($structureOutdatedAt)
+        <!-- Banner: struktur template sumber berubah sejak snapshot survey -->
+        <div class="mb-6 overflow-hidden rounded-lg border border-amber-300 bg-amber-50 shadow-sm dark:border-amber-700 dark:bg-amber-900/20">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3">
+                <div class="flex flex-1 items-start sm:items-center gap-3">
+                    <svg class="mt-0.5 sm:mt-0 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                    </svg>
+                    <p class="text-sm text-amber-800 dark:text-amber-200">
+                        Struktur template <span class="font-semibold">{{ $this->survey?->template?->name }}</span>
+                        diperbarui <span class="font-semibold">{{ $structureOutdatedAt->format('d/m/Y H:i') }}</span>
+                        — lebih baru dari snapshot survey ini.
+                    </p>
+                </div>
+                <x-loading-button type="button" wire:click.preserve-scroll="openStructureSnapshotModal" target="openStructureSnapshotModal" variant="warning" size="sm" loadingText="Memeriksa..." class="shrink-0">
+                    Lihat Perubahan
+                </x-loading-button>
+            </div>
+        </div>
+    @endif
 
     <!-- Wizard: 1 Informasi Survey → 2 Data Kapal → 3 Penilaian & CAP.
          Klik step maju melewati validasi per-langkah; mundur bebas. -->
@@ -740,8 +764,25 @@
 
         @if($activeStep === 3)
         <!-- Langkah 3 — Penilaian & CAP -->
-        <!-- Overall CAP Score (live) -->
-        <x-survey-cap-rating :score="$this->calculateOverallAvg()" />
+        <!-- Overall CAP Score (live) + info template yang dipakai -->
+        <x-survey-cap-rating :score="$this->calculateOverallAvg()">
+            @if($templateUsage)
+                <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <dt class="shrink-0 font-medium text-gray-500 dark:text-gray-400">Template Form:</dt>
+                        <dd class="font-semibold text-gray-800 dark:text-gray-200 truncate" title="{{ $templateUsage['form'] }}">{{ $templateUsage['form'] }}</dd>
+                        @if($templateUsage['snapshot_at'])
+                            <dd class="shrink-0 text-gray-400 dark:text-gray-500">(snapshot {{ $templateUsage['snapshot_at'] }})</dd>
+                        @endif
+                    </div>
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <dt class="shrink-0 font-medium text-gray-500 dark:text-gray-400">Template Laporan:</dt>
+                        <dd class="font-semibold text-gray-800 dark:text-gray-200 truncate" title="{{ $templateUsage['report']['name'] }}">{{ $templateUsage['report']['name'] }}</dd>
+                        <dd class="shrink-0 text-gray-400 dark:text-gray-500">— {{ $templateUsage['report']['source'] }}</dd>
+                    </div>
+                </dl>
+            @endif
+        </x-survey-cap-rating>
 
         <!-- Category Tabs -->
         <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 mb-6">
@@ -1001,7 +1042,7 @@
                                                             <th class="px-3 py-2 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Spesifikasi</th>
                                                         @else
                                                             @foreach($scoreLabels as $label)
-                                                                <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20">{{ $label }}</th>
+                                                                <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20" title="{{ score_label_desc($label) ?? '' }}">{{ score_label_key($label) }}</th>
                                                             @endforeach
                                                             <th class="px-3 py-2 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase w-20">Avg</th>
                                                         @endif
@@ -1068,7 +1109,7 @@
                                                                 </td>
                                                                 @foreach($item->score_labels as $label)
                                                                     <td class="px-3 py-2 text-center">
-                                                                        <select wire:model.live="responses.{{ $item->id }}.scores.{{ $label }}"
+                                                                        <select wire:model.live="responses.{{ $item->id }}.scores.{{ score_label_key($label) }}"
                                                                             class="autosave-field w-16 text-sm border border-gray-300 dark:border-gray-600 rounded px-1 py-1 dark:bg-gray-700 dark:text-white text-center focus:ring-2 focus:ring-blue-500">
                                                                             <option value="">-</option>
                                                                             <option value="1">1</option>
@@ -1262,19 +1303,19 @@
 
                     @if($nodeTypeLocked)
                         <p class="text-xs text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-700/30 rounded-md px-3 py-2">
-                            Tipe & label skor mengikuti grup item (grup sudah berisi item lain).
+                            Tipe item mengikuti grup item (grup sudah berisi item lain). Perubahan label skor berlaku untuk semua item dalam grup ini.
                         </p>
-                    @elseif($nodeItemType === \App\Enums\SurveyItemType::Score->value)
+                    @endif
+
+                    @if($nodeItemType === \App\Enums\SurveyItemType::Score->value)
                         <div>
                             <x-input-label for="node_score_labels" value="Label Kolom Skor" :required="true" />
                             <x-text-input wire:model="nodeScoreLabels" id="node_score_labels" type="text" class="mt-1 block w-full"
                                 placeholder="Contoh: C, V, F, M" />
-                            <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">Pisahkan dengan koma.</p>
+                            <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">Pisahkan dengan koma. Format <span class="font-mono">KODE=Deskripsi</span> untuk legenda laporan (mis. <span class="font-mono">V=Visual</span>).</p>
                             <x-input-error :messages="$errors->get('nodeScoreLabels')" class="mt-1" />
                         </div>
-                    @endif
 
-                    @if($nodeItemType === \App\Enums\SurveyItemType::Score->value)
                         <label for="node_has_date_fields" class="inline-flex items-center gap-2">
                             <input wire:model="nodeHasDateFields" id="node_has_date_fields" type="checkbox"
                                 class="rounded border-gray-300 dark:border-gray-600 text-blue-600 shadow-sm focus:ring-blue-500 dark:bg-gray-700">
@@ -1383,6 +1424,95 @@
                 <x-loading-button wire:click="confirmShipSync" target="confirmShipSync" variant="primary" size="lg"
                     loadingText="Menyimpan..." class="w-full sm:w-auto" wire:key="btn-confirm-ship-sync">
                     {{ $shipSyncMode === 'manual' ? 'Update Master Kapal' : 'Simpan & Update Master Kapal' }}
+                </x-loading-button>
+            </div>
+        </div>
+    </x-modal>
+
+    <!-- Modal preview merge snapshot struktur dari template terbaru -->
+    <x-modal name="survey-structure-snapshot-modal" maxWidth="xl" focusable>
+        @php
+            $diff = $structureDiff ?? ['added' => [], 'changed' => [], 'removed' => [], 'responses_lost' => 0, 'notes_lost' => 0];
+            $dataLoss = ($diff['responses_lost'] ?? 0) > 0 || ($diff['notes_lost'] ?? 0) > 0;
+        @endphp
+        <div class="px-4 py-4 sm:p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white border-b border-gray-200 dark:border-gray-700 pb-2 mb-4">
+                Terapkan Snapshot Struktur Terbaru?
+            </h3>
+
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+                Struktur survey ini akan disamakan dengan template
+                <span class="font-semibold">{{ $this->survey?->template?->name }}</span>
+                versi terbaru. Ringkasan perubahan:
+            </p>
+
+            <div class="mt-4 space-y-3">
+                @if(count($diff['added']) > 0)
+                    <div class="rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 px-3 py-2">
+                        <p class="text-sm font-semibold text-green-800 dark:text-green-200">
+                            {{ count($diff['added']) }} item baru ditambahkan
+                        </p>
+                        <p class="mt-1 text-xs text-green-700 dark:text-green-300">
+                            {{ implode(', ', array_slice($diff['added'], 0, 10)) }}{{ count($diff['added']) > 10 ? ', …' : '' }}
+                        </p>
+                    </div>
+                @endif
+
+                @if(count($diff['changed']) > 0)
+                    <div class="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 px-3 py-2">
+                        <p class="text-sm font-semibold text-blue-800 dark:text-blue-200">
+                            {{ count($diff['changed']) }} item berubah (nama/tipe/label skor/tanggal)
+                        </p>
+                        <p class="mt-1 text-xs text-blue-700 dark:text-blue-300">
+                            {{ implode(', ', array_slice($diff['changed'], 0, 10)) }}{{ count($diff['changed']) > 10 ? ', …' : '' }}
+                        </p>
+                    </div>
+                @endif
+
+                @if(count($diff['removed']) > 0)
+                    <div class="rounded-lg {{ $dataLoss ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800' : 'bg-gray-50 dark:bg-gray-700/40 border-gray-200 dark:border-gray-600' }} border px-3 py-2">
+                        <p class="text-sm font-semibold {{ $dataLoss ? 'text-red-800 dark:text-red-200' : 'text-gray-800 dark:text-gray-200' }}">
+                            {{ count($diff['removed']) }} item dihapus dari template
+                        </p>
+                        <p class="mt-1 text-xs {{ $dataLoss ? 'text-red-700 dark:text-red-300' : 'text-gray-600 dark:text-gray-400' }}">
+                            {{ implode(', ', array_slice($diff['removed'], 0, 10)) }}{{ count($diff['removed']) > 10 ? ', …' : '' }}
+                        </p>
+                    </div>
+                @endif
+
+                @if(count($diff['added']) === 0 && count($diff['changed']) === 0 && count($diff['removed']) === 0)
+                    <div class="rounded-lg bg-gray-50 dark:bg-gray-700/40 border border-gray-200 dark:border-gray-600 px-3 py-2">
+                        <p class="text-sm text-gray-700 dark:text-gray-300">
+                            Tidak ada perbedaan item — hanya urutan atau penamaan grup/kategori yang berubah.
+                        </p>
+                    </div>
+                @endif
+
+                @if($dataLoss)
+                    <div class="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-300 dark:border-red-700 px-3 py-2">
+                        <p class="text-sm font-bold text-red-800 dark:text-red-200">Data yang akan hilang permanen:</p>
+                        <ul class="mt-1 list-disc list-inside text-sm text-red-700 dark:text-red-300">
+                            @if(($diff['responses_lost'] ?? 0) > 0)
+                                <li>{{ $diff['responses_lost'] }} jawaban terisi pada item yang dihapus</li>
+                            @endif
+                            @if(($diff['notes_lost'] ?? 0) > 0)
+                                <li>{{ $diff['notes_lost'] }} catatan grup pada grup yang dihapus</li>
+                            @endif
+                        </ul>
+                    </div>
+                @endif
+
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    Semua perubahan pada form yang belum disimpan akan hilang. Skor CAP dihitung ulang
+                    dan file DOCX yang sudah digenerate akan ditandai basi.
+                </p>
+            </div>
+
+            <div class="mt-6 flex flex-col sm:flex-row sm:justify-end gap-3">
+                <x-cancel-button wire:click="closeStructureSnapshotModal" target="closeStructureSnapshotModal" class="w-full sm:w-auto" />
+                <x-loading-button wire:click="applyStructureSnapshot" target="applyStructureSnapshot" variant="{{ $dataLoss ? 'danger' : 'warning' }}" size="lg"
+                    loadingText="Menerapkan..." class="w-full sm:w-auto" wire:key="btn-apply-structure-snapshot">
+                    Terapkan Snapshot Terbaru
                 </x-loading-button>
             </div>
         </div>

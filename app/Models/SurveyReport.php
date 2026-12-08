@@ -30,19 +30,35 @@ class SurveyReport extends Model
         'file_status',
         'file_error',
         'file_processed_at',
+        'report_template_path',
+        'report_template_applied_at',
         'generator_version',
         'edited_file_path',
         'edited_file_name',
         'edited_file_size',
         'edited_at',
         'edited_by',
+        'benchmark_chart_path',
+        'benchmark_chart_name',
+        'benchmark_chart_size',
+        'benchmark_chart_generated_at',
+        'include_benchmark_chart',
     ];
 
     protected $casts = [
         'approval_date' => 'date',
         'file_status' => FileStatus::class,
         'file_processed_at' => 'datetime',
+        'report_template_applied_at' => 'datetime',
         'edited_at' => 'datetime',
+        'benchmark_chart_generated_at' => 'datetime',
+        'include_benchmark_chart' => 'boolean',
+    ];
+
+    // Instance baru (mis. hasil firstOrCreate) membawa default ini — default
+    // kolom DB tidak otomatis ikut ke atribut in-memory.
+    protected $attributes = [
+        'include_benchmark_chart' => true,
     ];
 
     public function survey(): BelongsTo
@@ -68,7 +84,7 @@ class SurveyReport extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['report_number', 'report_title', 'file_status', 'edited_file_path'])
+            ->logOnly(['report_number', 'report_title', 'file_status', 'edited_file_path', 'include_benchmark_chart'])
             ->logOnlyDirty()
             ->dontSubmitEmptyLogs()
             ->useLogName('survey_report');

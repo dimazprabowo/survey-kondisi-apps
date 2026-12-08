@@ -57,6 +57,8 @@ class Dashboard extends Component
                     ? (int) $this->year : now()->year;
                 $data['yearOptions'] = $service->surveyYears();
                 $data['analytics'] = $service->surveyAnalytics($data['analyticsYear']);
+                $data['folderAnalytics'] = $service->folderAnalytics();
+                $data['recentSurveys'] = $service->recentSurveys();
             }
         }
 

@@ -267,6 +267,62 @@ class SurveyReportTest extends TestCase
         );
     }
 
+    public function test_legenda_bab_tiga_mengikuti_deskripsi_label_kustom(): void
+    {
+        $item = (object) [
+            'id' => 4001,
+            'name' => 'Plat Starboard Side',
+            'item_type' => SurveyItemType::Score,
+            'score_labels' => ['V=Visual', 'M=Maintenance', 'Z=Zindex'],
+            'has_date_fields' => false,
+        ];
+        $bareItem = (object) [
+            'id' => 4002,
+            'name' => 'FO Pump',
+            'item_type' => SurveyItemType::Score,
+            'score_labels' => ['C', 'X'],
+            'has_date_fields' => false,
+        ];
+        $category = (object) [
+            'id' => 1001,
+            'label' => 'Hull and Construction',
+            'subCategories' => collect([(object) [
+                'id' => 2001,
+                'name' => 'Hull',
+                'itemGroups' => collect([
+                    (object) ['id' => 3001, 'name' => 'Shell', 'items' => collect([$item])],
+                    (object) ['id' => 3002, 'name' => 'Pump', 'items' => collect([$bareItem])],
+                ]),
+            ]]),
+        ];
+
+        $builder = app(SurveyReportDocxBuilder::class);
+        $xml = (new \ReflectionMethod($builder, 'buildBab3'))->invoke($builder, [
+            'categories' => collect([$category]),
+            'responses' => collect(),
+            'groupNotes' => collect(),
+        ]);
+        $text = html_entity_decode(strip_tags($xml));
+
+        // Explicit descs win; bare C falls back to the built-in map; unknown
+        // bare X falls back to the key itself.
+        $this->assertStringContainsString('V= Visual', $text);
+        $this->assertStringContainsString('M= Maintenance', $text);
+        $this->assertStringContainsString('Z= Zindex', $text);
+        $this->assertStringContainsString('C= Coating', $text);
+        $this->assertStringContainsString('X= X', $text);
+
+        // Headers and score cells keep using the key only — the desc appears
+        // only inside the "K= Desc" legend text.
+        $this->assertStringContainsString('>Z</w:t>', $xml);
+        $this->assertStringNotContainsString('>Zindex</w:t>', $xml);
+
+        // Parser normalisation: spacing tolerated, dedupes by key.
+        $this->assertSame(['V=Visual', 'M'], score_labels_parse(' V = Visual , M '));
+        $this->assertSame(['V=Video', 'Z'], score_labels_parse('V=Visual, V=Video, Z'));
+        $this->assertSame(['C', 'V'], score_labels_parse(''));
+    }
+
     public function test_note_grup_item_hanya_dirender_bila_ada_catatan(): void
     {
         $item = (object) [
@@ -677,5 +733,164 @@ class SurveyReportTest extends TestCase
 
         $this->assertSame(1, Notification::where('user_id', $this->user->id)
             ->where('title', 'Laporan Survey Selesai')->count());
+    }
+
+    public function test_generate_benchmark_chart_menyimpan_file_dan_menandai_docx_outdated(): void
+    {
+        if (! extension_loaded('gd')) {
+            $this->markTestSkipped('Ekstensi GD tidak tersedia.');
+        }
+
+        Storage::fake('local');
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+        $report->update(['file_status' => FileStatus::Completed, 'file_processed_at' => now()]);
+
+        $service->generateBenchmarkChart($report);
+        $report->refresh();
+
+        $this->assertNotNull($report->benchmark_chart_path);
+        $this->assertSame('benchmark-kmp-test.png', $report->benchmark_chart_name);
+        $this->assertNotNull($report->benchmark_chart_size);
+        $this->assertNotNull($report->benchmark_chart_generated_at);
+        Storage::disk('local')->assertExists($report->benchmark_chart_path);
+        $this->assertStringStartsWith('PNG', substr(Storage::disk('local')->get($report->benchmark_chart_path), 1));
+        // Isi dokumen berubah -> file generate lama ditandai outdated
+        $this->assertNull($report->file_status);
+    }
+
+    public function test_generate_benchmark_chart_ulang_menggantikan_file_lama(): void
+    {
+        if (! extension_loaded('gd')) {
+            $this->markTestSkipped('Ekstensi GD tidak tersedia.');
+        }
+
+        Storage::fake('local');
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        $service->generateBenchmarkChart($report);
+        $report->refresh();
+        $oldPath = $report->benchmark_chart_path;
+
+        $this->travel(2)->seconds();
+        $service->generateBenchmarkChart($report);
+        $report->refresh();
+
+        $this->assertNotSame($oldPath, $report->benchmark_chart_path);
+        Storage::disk('local')->assertExists($report->benchmark_chart_path);
+        Storage::disk('local')->assertMissing($oldPath);
+    }
+
+    public function test_toggle_include_benchmark_chart_memperbarui_flag_dan_outdated(): void
+    {
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+        $report->update(['file_status' => FileStatus::Completed, 'file_processed_at' => now()]);
+
+        $this->assertTrue($report->fresh()->include_benchmark_chart);
+
+        $service->setBenchmarkChartIncluded($report, false);
+        $report->refresh();
+        $this->assertFalse($report->include_benchmark_chart);
+        $this->assertNull($report->file_status);
+
+        // Nilai yang sama tidak menimbulkan perubahan
+        $report->update(['file_status' => FileStatus::Completed, 'file_processed_at' => now()]);
+        $service->setBenchmarkChartIncluded($report, false);
+        $this->assertSame(FileStatus::Completed, $report->fresh()->file_status);
+    }
+
+    public function test_download_benchmark_chart_null_tanpa_file_dan_route_menyajikan_file_tersimpan(): void
+    {
+        Storage::fake('local');
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        $this->assertNull($service->downloadBenchmarkChart($report));
+
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        Storage::disk('local')->put('testing/benchmark/tersimpan.png', $png);
+        $report->update(['benchmark_chart_path' => 'testing/benchmark/tersimpan.png']);
+
+        $this->assertNotNull($service->downloadBenchmarkChart($report));
+
+        // Preview route menyajikan file tersimpan (bukan render live)
+        $this->user->givePermissionTo('survey_reports_view');
+        $this->actingAs($this->user)->get(route('surveys.report.benchmark', $survey))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'image/png');
+        $this->assertSame($png, $this->app->call(fn () => Storage::disk('local')->get('testing/benchmark/tersimpan.png')));
+    }
+
+    public function test_builder_memakai_file_grafik_tersimpan_di_docx(): void
+    {
+        Storage::fake('local');
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+        Storage::disk('local')->put('testing/benchmark/tersimpan.png', $png);
+        $report->update(['benchmark_chart_path' => 'testing/benchmark/tersimpan.png']);
+
+        $path = app(SurveyReportDocxBuilder::class)->build($report);
+
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($path) === true);
+            $found = false;
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                if (str_starts_with($zip->getNameIndex($i), 'word/media/')
+                    && $zip->getFromIndex($i) === $png) {
+                    $found = true;
+                    break;
+                }
+            }
+            $zip->close();
+
+            $this->assertTrue($found, 'File grafik tersimpan tidak disematkan ke DOCX.');
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_builder_mengosongkan_placeholder_saat_grafik_tidak_disertakan(): void
+    {
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        // setImageValue PhpWord menyisipkan <w:pict> (VML), bukan <w:drawing>
+        $countPicts = function (SurveyReport $r): array {
+            $path = app(SurveyReportDocxBuilder::class)->build($r);
+            $zip = new \ZipArchive;
+            $zip->open($path);
+            $xml = $zip->getFromName('word/document.xml');
+            $zip->close();
+            unlink($path);
+
+            return [$xml, substr_count($xml, '<w:pict>')];
+        };
+
+        [$xmlOn, $pictsOn] = $countPicts($report);
+        $this->assertStringNotContainsString('benchmark_chart', $xmlOn);
+
+        $report->update(['include_benchmark_chart' => false]);
+        [$xmlOff, $pictsOff] = $countPicts($report->fresh());
+        $this->assertStringNotContainsString('benchmark_chart', $xmlOff);
+
+        if (extension_loaded('gd')) {
+            // Grafik disertakan -> satu <w:pict> tambahan dari setImageValue
+            $this->assertSame($pictsOff + 1, $pictsOn);
+        } else {
+            $this->assertSame($pictsOff, $pictsOn);
+        }
     }
 }

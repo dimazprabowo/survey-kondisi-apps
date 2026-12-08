@@ -139,6 +139,33 @@ class FileStorageService
     }
 
     /**
+     * Materialisasi file di storage permanen menjadi path filesystem lokal.
+     * Disk local/public -> path langsung; disk remote (S3) -> salin ke temp.
+     *
+     * @return array{path: string, is_temp: bool}|null
+     */
+    public function localPath(?string $path): ?array
+    {
+        if (! $path) {
+            return null;
+        }
+
+        $disk = file_disk();
+        if (! Storage::disk($disk)->exists($path)) {
+            return null;
+        }
+
+        if (in_array($disk, ['local', 'public'], true)) {
+            return ['path' => Storage::disk($disk)->path($path), 'is_temp' => false];
+        }
+
+        $tmp = tempnam(sys_get_temp_dir(), 'storage_');
+        file_put_contents($tmp, Storage::disk($disk)->get($path));
+
+        return ['path' => $tmp, 'is_temp' => true];
+    }
+
+    /**
      * Hapus file permanen jika ada. Aman dipanggil dengan path null/kosong.
      */
     public function delete(?string $path): void

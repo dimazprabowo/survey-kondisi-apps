@@ -19,4 +19,9 @@
             <span class="text-gray-400 dark:text-gray-500 text-sm">Belum ada skor</span>
         @endif
     </div>
+    @if(isset($slot) && ! $slot->isEmpty())
+        <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 sm:px-6">
+            {{ $slot }}
+        </div>
+    @endif
 </div>

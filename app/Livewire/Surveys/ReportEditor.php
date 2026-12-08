@@ -230,6 +230,66 @@ class ReportEditor extends Component
         }
     }
 
+    /**
+     * Banner "template diperbarui": Terapkan selalu minta konfirmasi karena
+     * selain menyematkan template baru, aksi ini juga me-regenerate dokumen.
+     * Regenerate biasa (prepareGenerate) tetap memakai snapshot lama.
+     */
+    public function prepareApplyTemplate(SurveyReportService $service)
+    {
+        try {
+            $this->authorize('generate', $this->report);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk generate laporan.');
+
+            return;
+        }
+
+        $info = $service->effectiveReportTemplateInfo($this->report->survey);
+
+        $this->dispatch('confirm-report-apply-template',
+            action: 'applyTemplate',
+            title: 'Terapkan Template Laporan Terbaru?',
+            message: 'Template "'.$info['name'].'" ('.$info['source'].') akan disematkan ke laporan ini dan dokumen digenerate ulang memakai template tersebut. Perubahan manual pada versi edit Word tidak akan ikut ke dokumen baru.',
+            confirmText: 'Ya, Terapkan',
+            cancelText: 'Batal',
+            type: 'warning',
+        );
+    }
+
+    public function applyTemplate(SurveyReportService $service)
+    {
+        try {
+            $this->authorize('generate', $this->report);
+            $this->validate();
+        } catch (ValidationException $e) {
+            $this->dispatch('confirm-report-apply-template-close');
+            $this->notifyValidationError($e);
+            throw $e;
+        } catch (AuthorizationException $e) {
+            $this->dispatch('confirm-report-apply-template-close');
+            $this->notifyError('Anda tidak memiliki izin untuk generate laporan.');
+
+            return;
+        }
+
+        try {
+            // Simpan dulu agar file hasil generate memakai konten terakhir
+            $this->save($service);
+
+            if ($this->getErrorBag()->isNotEmpty()) {
+                return;
+            }
+
+            $service->requestGenerate($this->report->refresh(), auth()->id(), applyNewTemplate: true);
+            $this->dispatch('confirm-report-apply-template-close');
+            $this->notifySuccess('Template laporan terbaru sedang diterapkan. File akan tersedia setelah proses selesai.');
+        } catch (\Exception $e) {
+            $this->dispatch('confirm-report-apply-template-close');
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
+    }
+
     public function download(SurveyReportService $service)
     {
         try {
@@ -250,6 +310,79 @@ class ReportEditor extends Component
             $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
 
             return null;
+        }
+    }
+
+    /**
+     * Render grafik benchmark (umur kapal vs CAP rating) lalu simpan
+     * sebagai file permanen report — sinkron, render PNG cepat.
+     */
+    public function generateBenchmarkChart(SurveyReportService $service)
+    {
+        try {
+            $this->authorize('generate', $this->report);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk generate grafik.');
+
+            return;
+        }
+
+        try {
+            $service->generateBenchmarkChart($this->report);
+            $this->report->refresh();
+            $this->notifySuccess('Grafik benchmark berhasil digenerate.');
+        } catch (\RuntimeException $e) {
+            $this->notifyError($e->getMessage());
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
+    }
+
+    public function downloadBenchmarkChart(SurveyReportService $service)
+    {
+        try {
+            $this->authorize('view', $this->report);
+
+            $response = $service->downloadBenchmarkChart($this->report);
+            if (! $response) {
+                $this->notifyWarning('Grafik benchmark belum digenerate.');
+
+                return null;
+            }
+
+            return $response;
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh grafik.');
+
+            return null;
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+
+            return null;
+        }
+    }
+
+    /**
+     * Toggle apakah grafik benchmark disertakan di dokumen Word.
+     */
+    public function toggleBenchmarkChart(SurveyReportService $service)
+    {
+        try {
+            $this->authorize('update', $this->report);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengubah pengaturan laporan.');
+
+            return;
+        }
+
+        try {
+            $service->setBenchmarkChartIncluded($this->report, ! $this->report->include_benchmark_chart);
+            $this->report->refresh();
+            $this->notifySuccess($this->report->include_benchmark_chart
+                ? 'Grafik benchmark akan disertakan di dokumen Word.'
+                : 'Grafik benchmark tidak disertakan di dokumen Word.');
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
         }
     }
 
@@ -441,6 +574,11 @@ class ReportEditor extends Component
         return $this->redirect(route('surveys.show', $this->survey), navigate: true);
     }
 
+    public function indexUrl(): string
+    {
+        return survey_index_url($this->survey->folder);
+    }
+
     public function render()
     {
         return view('livewire.surveys.report-editor', [
@@ -458,6 +596,9 @@ class ReportEditor extends Component
                 ->groupBy('survey_item_group_id'),
             'documentations' => $this->report->documentations->keyBy('survey_category_id'),
             'capReference' => app(SurveyReportService::class)->capReference(),
+            // Template laporan efektif (folder → form) yang diperbarui
+            // setelah file ini digenerate — trigger banner generate ulang.
+            'staleTemplateAt' => app(SurveyReportService::class)->staleReportTemplateAt($this->report),
         ]);
     }
 }

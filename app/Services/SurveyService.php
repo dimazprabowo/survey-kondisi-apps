@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Traits\HasDynamicLike;
 use App\Traits\SortsQuery;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -221,6 +222,168 @@ class SurveyService
 
             return $cat;
         });
+    }
+
+    /**
+     * Timestamp struktur template yang lebih baru dari snapshot survey.
+     * Null bila template dihapus, belum ada penanda perubahan struktur,
+     * atau snapshot survey masih baru. structure_updated_at (bukan
+     * updated_at) dipakai agar rename/upload template laporan tidak
+     * memicu false positive.
+     */
+    public function structureSnapshotOutdatedAt(Survey $survey): ?Carbon
+    {
+        $template = $survey->relationLoaded('template')
+            ? $survey->template
+            : SurveyTemplate::find($survey->survey_template_id);
+        $templateUpdatedAt = $template?->structure_updated_at;
+        $snapshotAt = $survey->structure['snapshot_at'] ?? null;
+
+        if (! $templateUpdatedAt || ! $snapshotAt) {
+            return null;
+        }
+
+        return $templateUpdatedAt->gt(Carbon::parse($snapshotAt)) ? $templateUpdatedAt : null;
+    }
+
+    /**
+     * Diff snapshot tersimpan vs struktur template terkini (merge by id).
+     * Dipakai untuk preview sebelum apply: item baru/diubah/dihapus, plus
+     * jumlah jawaban & catatan grup yang ikut hilang bersama node terhapus.
+     */
+    public function diffStructureSnapshot(Survey $survey): ?array
+    {
+        $old = $survey->structure;
+        $fresh = $this->buildStructureSnapshot($survey->survey_template_id);
+
+        if (! $old || ! $fresh) {
+            return null;
+        }
+
+        $oldItems = $this->structureItemsById($old);
+        $newItems = $this->structureItemsById($fresh);
+        $oldGroupIds = $this->structureItemGroupIds($old);
+        $newGroupIds = $this->structureItemGroupIds($fresh);
+
+        $added = $newItems->keys()->diff($oldItems->keys());
+        $removedIds = $oldItems->keys()->diff($newItems->keys());
+        $changed = $newItems->keys()->intersect($oldItems->keys())
+            ->filter(fn ($id) => $this->structureItemChanged($oldItems->get($id), $newItems->get($id)));
+
+        $removedGroupIds = $oldGroupIds->diff($newGroupIds);
+
+        // Jawaban "hilang" = baris respon berisi data pada item terhapus —
+        // baris kosong ikut dihapus tapi bukan kehilangan data.
+        $responsesLost = $removedIds->isEmpty() ? 0 : SurveyResponse::where('survey_id', $survey->id)
+            ->whereIn('survey_item_id', $removedIds)
+            ->get()
+            ->filter(fn ($r) => $r->avg_score !== null
+                || $r->qty !== null
+                || $r->date_issued !== null
+                || $r->date_expired !== null
+                || filled($r->specification)
+                || collect($r->scores ?? [])->contains(fn ($v) => $v !== null && $v !== ''))
+            ->count();
+
+        $notesLost = $removedGroupIds->isEmpty() ? 0 : SurveyGroupNote::where('survey_id', $survey->id)
+            ->whereIn('survey_item_group_id', $removedGroupIds)
+            ->count();
+
+        return [
+            'snapshot_at' => $old['snapshot_at'] ?? null,
+            'added' => $added->map(fn ($id) => $newItems->get($id)['name'])->values()->all(),
+            'changed' => $changed->map(fn ($id) => $newItems->get($id)['name'])->values()->all(),
+            'removed' => $removedIds->map(fn ($id) => $oldItems->get($id)['name'])->values()->all(),
+            'responses_lost' => $responsesLost,
+            'notes_lost' => $notesLost,
+        ];
+    }
+
+    /**
+     * Terapkan snapshot terbaru dari template ke survey (merge by id):
+     * item baru dibuatkan baris respon kosong, item terhapus beserta
+     * jawabannya dihapus, catatan grup yatim dibersihkan, skor CAP
+     * dihitung ulang, dan DOCX hasil generate ditandai basi.
+     */
+    public function applyStructureSnapshot(Survey $survey): void
+    {
+        DB::transaction(function () use ($survey) {
+            $fresh = $this->buildStructureSnapshot($survey->survey_template_id);
+
+            if (! $fresh) {
+                throw new \RuntimeException('Struktur template tidak tersedia.');
+            }
+
+            $newItemIds = $this->structureItemsById($fresh)->keys();
+            $newGroupIds = $this->structureItemGroupIds($fresh);
+
+            // Baris respon kosong untuk item baru di snapshot terbaru.
+            $existingIds = SurveyResponse::where('survey_id', $survey->id)->pluck('survey_item_id');
+            $missingRows = $newItemIds->diff($existingIds)->map(fn ($id) => [
+                'survey_id' => $survey->id,
+                'survey_item_id' => $id,
+                'scores' => null,
+                'avg_score' => null,
+                'date_issued' => null,
+                'date_expired' => null,
+            ]);
+            foreach ($missingRows->chunk(500) as $chunk) {
+                DB::table('survey_responses')->insert($chunk->all());
+            }
+
+            SurveyResponse::where('survey_id', $survey->id)
+                ->whereNotIn('survey_item_id', $newItemIds->all())
+                ->delete();
+            SurveyGroupNote::where('survey_id', $survey->id)
+                ->whereNotIn('survey_item_group_id', $newGroupIds->all())
+                ->delete();
+
+            $survey->structure = $fresh;
+            $survey->save();
+
+            $this->recalculateOverall($survey->id);
+
+            $report = $survey->report;
+            if ($report) {
+                app(SurveyReportService::class)->markGeneratedFileOutdated($report);
+                $report->save();
+            }
+        });
+    }
+
+    /**
+     * Kumpulkan item snapshot sebagai map id => atribut (merge by id).
+     */
+    protected function structureItemsById(array $structure): Collection
+    {
+        return collect($structure['categories'] ?? [])
+            ->flatMap(fn ($cat) => $cat['subCategories'] ?? [])
+            ->flatMap(fn ($sc) => $sc['itemGroups'] ?? [])
+            ->flatMap(fn ($ig) => $ig['items'] ?? [])
+            ->keyBy('id');
+    }
+
+    /**
+     * Id grup item dalam snapshot — referensi survey_group_notes.
+     */
+    protected function structureItemGroupIds(array $structure): Collection
+    {
+        return collect($structure['categories'] ?? [])
+            ->flatMap(fn ($cat) => $cat['subCategories'] ?? [])
+            ->flatMap(fn ($sc) => $sc['itemGroups'] ?? [])
+            ->pluck('id');
+    }
+
+    /**
+     * Item dianggap berubah bila nama/tipe/label skor/flag tanggal beda
+     * (order_num diabaikan — reorder tidak mengubah data jawaban).
+     */
+    protected function structureItemChanged(array $old, array $new): bool
+    {
+        return ($old['name'] ?? '') !== ($new['name'] ?? '')
+            || ($old['item_type'] ?? null) !== ($new['item_type'] ?? null)
+            || ($old['score_labels'] ?? ['C', 'V']) !== ($new['score_labels'] ?? ['C', 'V'])
+            || (bool) ($old['has_date_fields'] ?? false) !== (bool) ($new['has_date_fields'] ?? false);
     }
 
     public function initResponses(Survey $survey): void
@@ -534,6 +697,108 @@ class SurveyService
         return $this->avgOfList(
             $categories->map(fn ($cat) => $this->categoryAvg($cat, $responses))->all()
         );
+    }
+
+    /**
+     * Ringkasan CAP per template form untuk export executive summary.
+     * Satu grup per template (sheet); kolom = union kategori/sub-kategori
+     * dari seluruh snapshot survey dalam grup (dedup by id, urutan mengikuti
+     * survey terbaru dulu); tiap baris = survey terbaru per kapal dengan
+     * avg sub-kategori + total kategori (null => tampil '-').
+     */
+    public function capSummaryGroups(Collection $surveys): array
+    {
+        // Survey terbaru per kapal (survey_date desc, id desc sebagai tie-break).
+        $latest = $surveys
+            ->sortByDesc(fn ($s) => [optional($s->survey_date)->timestamp ?? 0, $s->id])
+            ->unique('ship_id')
+            ->values();
+
+        // Responses semua survey sekaligus (hindari N+1).
+        $responsesBySurvey = SurveyResponse::whereIn('survey_id', $latest->pluck('id'))
+            ->get()
+            ->groupBy('survey_id')
+            ->map(fn ($rows) => $rows->keyBy('survey_item_id'));
+
+        $categoriesCache = $latest->mapWithKeys(fn ($s) => [$s->id => $this->hydrateStructure($s->structure)]);
+
+        $latestFirst = fn ($s) => [optional($s->survey_date)->timestamp ?? 0, $s->id];
+
+        return $latest
+            ->groupBy(fn ($s) => $s->template?->name ?? 'Tanpa Template')
+            ->sortKeys()
+            ->map(function ($group) use ($categoriesCache, $responsesBySurvey, $latestFirst) {
+                // Union kategori & sub-kategori lintas snapshot, keyed by id
+                // agar node yang sama tidak dobel; label/order_num dari
+                // survey terbaru, lalu diurutkan ulang by order_num.
+                $merged = [];
+                foreach ($group->sortByDesc($latestFirst) as $survey) {
+                    foreach ($categoriesCache->get($survey->id) ?? collect() as $cat) {
+                        if (! isset($merged[$cat->id])) {
+                            $merged[$cat->id] = [
+                                'id' => $cat->id,
+                                'label' => $cat->label,
+                                'order_num' => $cat->order_num ?? 0,
+                                'subs' => [],
+                            ];
+                        }
+                        foreach ($cat->subCategories as $sc) {
+                            $merged[$cat->id]['subs'][$sc->id] ??= [
+                                'id' => $sc->id,
+                                'name' => $sc->name,
+                                'order_num' => $sc->order_num ?? 0,
+                            ];
+                        }
+                    }
+                }
+
+                $columns = collect($merged)
+                    ->sortBy('order_num')
+                    ->values()
+                    ->map(fn ($cat, $i) => [
+                        'id' => $cat['id'],
+                        'label' => to_roman($i + 1).'. '.strtoupper((string) $cat['label']),
+                        'subIds' => collect($cat['subs'])->sortBy('order_num')->pluck('id')->all(),
+                        'subs' => collect($cat['subs'])
+                            ->sortBy('order_num')
+                            ->values()
+                            ->map(fn ($sc, $j) => ($j + 1).'. '.$sc['name'])
+                            ->push('Total')
+                            ->all(),
+                    ])
+                    ->all();
+
+                $rows = $group
+                    ->sortBy(fn ($s) => mb_strtolower($s->ship?->name ?? ''))
+                    ->values()
+                    ->map(function ($survey) use ($categoriesCache, $responsesBySurvey, $columns) {
+                        $catsById = ($categoriesCache->get($survey->id) ?? collect())->keyBy('id');
+                        $responses = $responsesBySurvey->get($survey->id) ?? collect();
+
+                        $values = [];
+                        foreach ($columns as $catCol) {
+                            $cat = $catsById->get($catCol['id']);
+                            $scById = $cat?->subCategories->keyBy('id') ?? collect();
+                            foreach ($catCol['subIds'] as $scId) {
+                                $sc = $scById->get($scId);
+                                $values[] = $sc ? $this->subCategoryAvg($sc, $responses) : null;
+                            }
+                            $values[] = $cat ? $this->categoryAvg($cat, $responses) : null;
+                        }
+
+                        return [
+                            'ship_name' => $survey->ship?->name ?? '-',
+                            'ship_type' => $survey->ship?->ship_type ?? '-',
+                            'survey_date' => $survey->survey_date?->format('d/m/Y') ?? '-',
+                            'status' => $survey->status->label(),
+                            'values' => $values,
+                        ];
+                    })
+                    ->all();
+
+                return ['columns' => $columns, 'rows' => $rows];
+            })
+            ->all();
     }
 
     /**

@@ -42,5 +42,10 @@ return [
             'max_size' => 5120, // 5 MB
             'mimes' => ['xlsx'],
         ],
+
+        'report-template' => [
+            'max_size' => 20480, // 20 MB
+            'mimes' => ['docx'], // PhpWord TemplateProcessor hanya membaca .docx
+        ],
     ],
 ];

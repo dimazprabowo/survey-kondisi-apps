@@ -61,6 +61,20 @@ enum CapRating: int
         };
     }
 
+    /**
+     * Hex Tailwind-500 yang setara dengan color() — untuk grafik SVG
+     * (stroke/fill) yang tidak bisa memakai kelas badge.
+     */
+    public function hex(): string
+    {
+        return match ($this) {
+            self::Cap1 => '#22c55e',
+            self::Cap2 => '#3b82f6',
+            self::Cap3 => '#f59e0b',
+            self::Cap4 => '#ef4444',
+        };
+    }
+
     public function badgeClass(): string
     {
         return match ($this) {

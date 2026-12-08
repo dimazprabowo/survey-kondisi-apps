@@ -150,6 +150,8 @@ class RolePermissionService
                 ['name' => 'survey_templates_import',       'label' => 'Import Struktur Template (Excel)'],
                 ['name' => 'survey_templates_export_excel', 'label' => 'Export Excel Template'],
                 ['name' => 'survey_templates_export_pdf',   'label' => 'Export PDF Template'],
+                ['name' => 'survey_templates_download_template', 'label' => 'Download Template Laporan'],
+                ['name' => 'survey_templates_upload_template',   'label' => 'Upload/Hapus Template Laporan'],
             ],
         ];
 

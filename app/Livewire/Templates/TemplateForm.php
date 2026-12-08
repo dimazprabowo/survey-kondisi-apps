@@ -400,11 +400,38 @@ class TemplateForm extends Component
         $this->reorderItemGroups($catIndex, $subIndex);
     }
 
+    public function confirmRemoveItemGroup($catIndex, $subIndex, $igIndex)
+    {
+        $catIndex = (int) $catIndex;
+        $subIndex = (int) $subIndex;
+        $igIndex = (int) $igIndex;
+        $group = $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex] ?? null;
+        if (! $group) {
+            return;
+        }
+
+        $name = trim($group['name'] ?? '') ?: 'Grup Baru';
+        $itemCount = count($group['items'] ?? []);
+
+        $this->dispatch('confirm-remove-item-group',
+            action: 'removeItemGroup',
+            actionParams: [$catIndex, $subIndex, $igIndex],
+            title: 'Hapus Grup Item',
+            message: "Grup item \"{$name}\" beserta {$itemCount} item di dalamnya akan dihapus.",
+            confirmText: 'Ya, Hapus',
+            cancelText: 'Batal',
+            type: 'danger',
+        );
+    }
+
     public function removeItemGroup($catIndex, $subIndex, $igIndex)
     {
         unset($this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]);
         $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'] = array_values($this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups']);
         $this->reorderItemGroups($catIndex, $subIndex);
+
+        $this->dispatch('confirm-remove-item-group-close');
+        $this->notifyInfo('Grup item berhasil dihapus.');
     }
 
     public function moveItemGroupUp($catIndex, $subIndex, $igIndex)
@@ -446,11 +473,38 @@ class TemplateForm extends Component
         $this->reorderItems($catIndex, $subIndex, $igIndex);
     }
 
+    public function confirmRemoveItem($catIndex, $subIndex, $igIndex, $itemIndex)
+    {
+        $catIndex = (int) $catIndex;
+        $subIndex = (int) $subIndex;
+        $igIndex = (int) $igIndex;
+        $itemIndex = (int) $itemIndex;
+        $item = $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items'][$itemIndex] ?? null;
+        if (! $item) {
+            return;
+        }
+
+        $name = trim($item['name'] ?? '') ?: 'Item Baru';
+
+        $this->dispatch('confirm-remove-item',
+            action: 'removeItem',
+            actionParams: [$catIndex, $subIndex, $igIndex, $itemIndex],
+            title: 'Hapus Item',
+            message: "Item \"{$name}\" akan dihapus dari grup ini.",
+            confirmText: 'Ya, Hapus',
+            cancelText: 'Batal',
+            type: 'danger',
+        );
+    }
+
     public function removeItem($catIndex, $subIndex, $igIndex, $itemIndex)
     {
         unset($this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items'][$itemIndex]);
         $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items'] = array_values($this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items']);
         $this->reorderItems($catIndex, $subIndex, $igIndex);
+
+        $this->dispatch('confirm-remove-item-close');
+        $this->notifyInfo('Item berhasil dihapus.');
     }
 
     public function moveItemUp($catIndex, $subIndex, $igIndex, $itemIndex)
@@ -488,8 +542,7 @@ class TemplateForm extends Component
     // Score labels management (comma-separated input)
     public function updateScoreLabels($catIndex, $subIndex, $igIndex, $itemIndex, $value)
     {
-        $labels = array_filter(array_map('trim', explode(',', $value)));
-        $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items'][$itemIndex]['score_labels'] = $labels ?: ['C', 'V'];
+        $this->categories[$catIndex]['sub_categories'][$subIndex]['item_groups'][$igIndex]['items'][$itemIndex]['score_labels'] = score_labels_parse((string) $value);
     }
 
     /**

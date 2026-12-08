@@ -499,11 +499,97 @@ if ($out->open($tmpTarget, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true)
     exit(1);
 }
 
+// Header master memuat branding klien — kosongkan teks kop/judul dan ganti
+// penanda samar agar pembuat template custom tahu posisi logo/header.
+// Logo BKI dipertahankan: anchor kiri pada kop (header1) dan sel kiri tabel
+// judul (header7), begitu pula frame halaman isi (header4) yang hanya berisi
+// branding grup BKI. Cover (first-page header2) satu artwork utuh client-
+// specific sehingga seluruhnya diganti penanda. Footer tidak diubah.
+$wNs = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+$toMarkerHeader = function (array $lines): string {
+    $xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        .'<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">';
+    foreach ($lines as $line) {
+        $xml .= '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
+            .'<w:r><w:rPr><w:i/><w:color w:val="BFBFBF"/></w:rPr>'
+            .'<w:t>'.$line.'</w:t></w:r></w:p>';
+    }
+
+    return $xml.'</w:hdr>';
+};
+
+// Tulis ulang teks header: teks pertama → label penanda samar (italic abu),
+// sisanya dikosongkan. Struktur tabel & anchor logo dipertahankan.
+$retextHeader = function (string $xml, string $label) use ($wNs): string {
+    $doc = new DOMDocument;
+    $doc->loadXML($xml);
+    $xp = new DOMXPath($doc);
+    $xp->registerNamespace('w', $wNs);
+    $labeled = false;
+    foreach ($xp->query('//w:t') as $t) {
+        if (! $labeled && trim($t->textContent) !== '') {
+            $t->textContent = $label;
+            $run = $t->parentNode;
+            $rPr = $xp->query('w:rPr', $run)->item(0);
+            if (! $rPr) {
+                $rPr = $doc->createElementNS($wNs, 'w:rPr');
+                $run->insertBefore($rPr, $run->firstChild);
+            }
+            $rPr->appendChild($doc->createElementNS($wNs, 'w:i'));
+            $color = $doc->createElementNS($wNs, 'w:color');
+            $color->setAttribute('w:val', 'BFBFBF');
+            $rPr->appendChild($color);
+            $labeled = true;
+        } else {
+            $t->textContent = '';
+        }
+    }
+
+    return $doc->saveXML();
+};
+
+// Ganti run yang memuat gambar tertentu (r:embed) menjadi run teks penanda.
+$swapImageToMarker = function (string $xml, string $embedId, string $label) use ($wNs): string {
+    $doc = new DOMDocument;
+    $doc->loadXML($xml);
+    $xp = new DOMXPath($doc);
+    $xp->registerNamespace('w', $wNs);
+    $xp->registerNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    $xp->registerNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+    foreach (iterator_to_array($xp->query('//w:r[.//a:blip[@r:embed="'.$embedId.'"]]')) as $run) {
+        while ($run->firstChild) {
+            $run->removeChild($run->firstChild);
+        }
+        $rPr = $doc->createElementNS($wNs, 'w:rPr');
+        $rPr->appendChild($doc->createElementNS($wNs, 'w:i'));
+        $color = $doc->createElementNS($wNs, 'w:color');
+        $color->setAttribute('w:val', 'BFBFBF');
+        $rPr->appendChild($color);
+        $t = $doc->createElementNS($wNs, 'w:t');
+        $t->textContent = $label;
+        $run->appendChild($rPr);
+        $run->appendChild($t);
+    }
+
+    return $doc->saveXML();
+};
+
 $in = new ZipArchive;
 $in->open($source);
 for ($i = 0; $i < $in->numFiles; $i++) {
     $name = $in->getNameIndex($i);
     $content = $name === 'word/document.xml' ? $newXml : $in->getFromName($name);
+
+    if ($name === 'word/header2.xml') {
+        $content = $toMarkerHeader(['INI LOGO']);
+    } elseif ($name === 'word/header1.xml') {
+        $content = $retextHeader($content, 'INI HEADER');
+    } elseif ($name === 'word/header7.xml') {
+        $content = $retextHeader($content, 'INI HEADER');
+        // Logo klien (ASDP) di sel kanan → penanda posisi logo.
+        $content = $swapImageToMarker($content, 'rId2', 'INI LOGO');
+    }
 
     // Daftar isi adalah TOC field — minta Word update field saat dokumen
     // dibuka agar nomor halaman tidak basi (semua "1" hasil generate).
@@ -542,6 +628,22 @@ $missing = array_filter($markers, fn ($m) => ! str_contains($check, '${'.$m.'}')
 if ($missing) {
     fwrite(STDERR, 'MARKER HILANG: '.implode(', ', $missing)."\n");
     exit(1);
+}
+
+// Verifikasi branding header diganti penanda & logo BKI tetap ter-referensi
+$headerChecks = [
+    'word/header1.xml' => ['INI HEADER', 'a:blip'],
+    'word/header2.xml' => ['INI LOGO'],
+    'word/header7.xml' => ['INI HEADER', 'INI LOGO', 'r:embed="rId1"'],
+];
+foreach ($headerChecks as $part => $needles) {
+    $hdr = file_get_contents('zip://'.realpath($target).'#'.$part);
+    foreach ($needles as $needle) {
+        if (! str_contains($hdr, $needle)) {
+            fwrite(STDERR, "HEADER {$part} HILANG: {$needle}\n");
+            exit(1);
+        }
+    }
 }
 
 echo "OK: {$target}\n";

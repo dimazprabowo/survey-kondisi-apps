@@ -38,12 +38,12 @@
              aksi sekunder turun ke baris sendiri mengisi lebar penuh di mobile -->
         <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
             @can('surveys_export_excel')
-                <x-loading-button wire:click="exportExcel" target="exportExcel" variant="success" size="md" loadingText="Exporting..." title="Export Excel" icon="excel" class="lg:order-1">
+                <x-loading-button wire:click="openExportModal('excel')" target="openExportModal('excel')" variant="success" size="md" loadingText="Exporting..." title="Export Excel" icon="excel" class="lg:order-1">
                     Excel
                 </x-loading-button>
             @endcan
             @can('surveys_export_pdf')
-                <x-loading-button wire:click="exportPdf" target="exportPdf" variant="danger" size="md" loadingText="Exporting..." title="Export PDF" icon="pdf" class="lg:order-2">
+                <x-loading-button wire:click="openExportModal('pdf')" target="openExportModal('pdf')" variant="danger" size="md" loadingText="Exporting..." title="Export PDF" icon="pdf" class="lg:order-2">
                     PDF
                 </x-loading-button>
             @endcan
@@ -136,9 +136,31 @@
                             @else
                                 <span class="block text-xs text-gray-500 dark:text-gray-400">{{ $folder->surveys_count }} survey</span>
                             @endif
+                            @if($folder->reportTemplateProcessing())
+                                <span wire:poll.5s class="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium {{ $folder->report_template_status->badgeClass() }}">
+                                    Template: {{ $folder->report_template_status->label() }}
+                                </span>
+                            @elseif($folder->hasReportTemplate())
+                                <span class="block truncate text-xs font-medium text-blue-600 dark:text-blue-400" title="Template laporan: {{ $folder->report_template_name }}">Template laporan kustom</span>
+                            @elseif($folder->report_template_status === \App\Enums\FileStatus::Failed)
+                                <span class="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium {{ $folder->report_template_status->badgeClass() }}" title="{{ $folder->report_template_error }}">
+                                    Template: {{ $folder->report_template_status->label() }}
+                                </span>
+                            @endif
                         </span>
                     </button>
                     <div class="flex items-center gap-1">
+                        @can('survey_folders_update')
+                            <x-loading-button type="button" wire:click="openFolderReportTemplateModal({{ $folder->id }})"
+                                target="openFolderReportTemplateModal({{ $folder->id }})"
+                                variant="icon-amber"
+                                wire:key="btn-tpl-folder-{{ $folder->id }}"
+                                title="{{ $folder->hasReportTemplate() ? 'Kelola template laporan folder' : 'Upload template laporan folder' }}">
+                                <x-slot:icon>
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                                </x-slot:icon>
+                            </x-loading-button>
+                        @endcan
                         @can('survey_folders_update')
                             <x-loading-button type="button" wire:click="editFolder({{ $folder->id }})"
                                 target="editFolder({{ $folder->id }})"
@@ -330,6 +352,34 @@
     />
 
     <!-- Modal tambah/ubah folder -->
+    <!-- Modal pilihan data export -->
+    <x-modal name="survey-export-modal" maxWidth="md">
+        <div class="p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+                Export {{ $exportFormat === 'pdf' ? 'PDF' : 'Excel' }}
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Pilih jenis data yang ingin diunduh.
+            </p>
+            <div class="mt-5 flex flex-col gap-3">
+                <x-loading-button type="button" wire:click="runExport('normal')" target="runExport('normal')" variant="secondary" size="md" loadingText="Menyiapkan..." icon="download" class="w-full justify-center"
+                    title="Daftar survey flat — satu baris per survey dengan kolom detail">
+                    Data Normal
+                </x-loading-button>
+                <x-loading-button type="button" wire:click="runExport('cap')" target="runExport('cap')" variant="secondary" size="md" loadingText="Menyiapkan..." icon="download" class="w-full justify-center"
+                    title="Executive summary per tipe kapal — rata-rata skor per sub-kategori dan total per kategori">
+                    Data CAP Kapal
+                </x-loading-button>
+                <p class="text-xs text-gray-400 dark:text-gray-500">
+                    Data CAP Kapal berisi survey terbaru per kapal, dikelompokkan per tipe kapal/template form.
+                </p>
+            </div>
+            <div class="mt-6 flex justify-end">
+                <x-cancel-button type="button" wire:click="closeExportModal" target="closeExportModal" />
+            </div>
+        </div>
+    </x-modal>
+
     <x-modal name="survey-folder-modal" maxWidth="md" focusable>
         <form wire:submit="saveFolder" class="p-6">
             <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
@@ -453,4 +503,94 @@
             </div>
         </div>
     @endif
+
+    <!-- Upload Template Laporan Folder Modal -->
+    <x-modal name="folder-report-template-modal" maxWidth="md" focusable>
+        <form wire:submit="uploadFolderReportTemplate" class="px-4 py-4 sm:p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
+                Template Laporan Folder{{ $uploadingTemplateFolderName ? ' — '.$uploadingTemplateFolderName : '' }}
+            </h3>
+            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Upload file Word (.docx) sebagai template laporan untuk seluruh survey di folder ini — menimpa template milik form template maupun template default.
+            </p>
+
+            @php $folderTemplate = $folders->firstWhere('id', $uploadingTemplateFolderId); @endphp
+            @if($folderTemplate && $folderTemplate->report_template_path)
+                <div class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-700/30">
+                    @if($folderTemplate->reportTemplateProcessing())
+                        <span wire:poll.5s class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $folderTemplate->report_template_status->badgeClass() }}">
+                            {{ $folderTemplate->report_template_status->label() }}
+                        </span>
+                    @elseif($folderTemplate->hasReportTemplate())
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400">Kustom</span>
+                    @elseif($folderTemplate->report_template_status === \App\Enums\FileStatus::Failed)
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium {{ $folderTemplate->report_template_status->badgeClass() }}" title="{{ $folderTemplate->report_template_error }}">
+                            {{ $folderTemplate->report_template_status->label() }}
+                        </span>
+                    @endif
+                    @if($folderTemplate->report_template_name)
+                        <span class="min-w-0 flex-1 truncate text-xs text-gray-600 dark:text-gray-300" title="{{ $folderTemplate->report_template_name }}">
+                            {{ $folderTemplate->report_template_name }}
+                        </span>
+                    @endif
+                    @if($folderTemplate->hasReportTemplate())
+                        @can('surveys_view')
+                            <x-loading-button wire:click="downloadFolderReportTemplate({{ $folderTemplate->id }})"
+                                target="downloadFolderReportTemplate({{ $folderTemplate->id }})"
+                                variant="icon-blue" icon="download"
+                                wire:key="btn-tpl-folder-download-{{ $folderTemplate->id }}"
+                                title="Unduh template laporan folder" />
+                        @endcan
+                        <x-loading-button wire:click="confirmDeleteFolderReportTemplate({{ $folderTemplate->id }})"
+                            target="confirmDeleteFolderReportTemplate({{ $folderTemplate->id }})"
+                            variant="icon-red" icon="delete"
+                            wire:key="btn-tpl-folder-delete-{{ $folderTemplate->id }}"
+                            title="Hapus template laporan folder (kembali ke template form/default)" />
+                    @endif
+                </div>
+            @endif
+
+            <div class="mt-4">
+                <x-input-label for="folderReportTemplateFile" value="File Template" :required="true" />
+                <input id="folderReportTemplateFile" wire:model="folderReportTemplateFile" type="file" accept=".docx"
+                    class="mt-1 block w-full text-sm text-gray-500 dark:text-gray-400
+                        file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0
+                        file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700
+                        hover:file:bg-blue-100 dark:file:bg-blue-900/30 dark:file:text-blue-300" />
+                <div wire:loading wire:target="folderReportTemplateFile" class="mt-1 text-xs text-gray-500 dark:text-gray-400">Mengupload file...</div>
+                @if($folderReportTemplateFile)
+                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-300">File: {{ $folderReportTemplateFile->getClientOriginalName() }}</p>
+                @endif
+                <x-input-error :messages="$errors->get('folderReportTemplateFile')" class="mt-1" />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ get_upload_config_display('report-template') }}</p>
+                <div class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800/60 dark:bg-amber-900/20">
+                    <p class="min-w-0 flex-1 text-xs text-amber-700 dark:text-amber-400">
+                        Pertahankan seluruh placeholder ${...} dan struktur dokumen — placeholder yang hilang tidak akan diisi saat generate. Gunakan file template default sebagai acuan.
+                    </p>
+                    @can('surveys_view')
+                        <x-loading-button wire:click="downloadDefaultFolderReportTemplate" target="downloadDefaultFolderReportTemplate" variant="secondary" size="sm" loadingText="Mengunduh..." icon="download" class="shrink-0">
+                            Unduh Default
+                        </x-loading-button>
+                    @endcan
+                </div>
+            </div>
+
+            <div class="mt-6 flex justify-end gap-2">
+                <x-cancel-button type="button" wire:click="closeFolderReportTemplateModal" target="closeFolderReportTemplateModal" />
+                <x-loading-button type="submit" target="uploadFolderReportTemplate" variant="primary" size="md" loadingText="Mengupload..." icon="check" wire:loading.attr="disabled" wire:target="folderReportTemplateFile">
+                    Upload
+                </x-loading-button>
+            </div>
+        </form>
+    </x-modal>
+
+    <!-- Delete Template Laporan Folder Modal -->
+    <x-delete-modal
+        :show="$showDeleteFolderTemplateModal"
+        wire:model="showDeleteFolderTemplateModal"
+        title="Hapus Template Laporan Folder"
+        message="Apakah Anda yakin ingin menghapus template laporan folder"
+        :itemName="$deletingTemplateFolderName"
+        confirmMethod="deleteFolderReportTemplate"
+    />
 </div>

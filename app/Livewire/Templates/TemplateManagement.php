@@ -35,6 +35,19 @@ class TemplateManagement extends Component
 
     public $deletingTemplateName;
 
+    // Template laporan Word custom per template form
+    public $reportTemplateFile;
+
+    public $uploadingTemplateId;
+
+    public $uploadingTemplateName;
+
+    public bool $showDeleteReportTemplateModal = false;
+
+    public $deletingReportTemplateId;
+
+    public $deletingReportTemplateName;
+
     // State modal import struktur (file Excel format flat per-item)
     public $importFile;
 
@@ -46,11 +59,33 @@ class TemplateManagement extends Component
 
     public string $importCode = '';
 
-    public function mount()
+    public function mount(SurveyTemplateService $service)
     {
         $this->authorize('viewAny', SurveyTemplate::class);
         $this->sortField = 'created_at';
         $this->sortDir = 'desc';
+        $service->failStaleReportTemplateUploads();
+    }
+
+    public function getListeners(): array
+    {
+        // Broadcast status akhir job ProcessReportTemplate — badge langsung
+        // berubah tanpa menunggu wire:poll berikutnya.
+        return ['echo-private:user.'.auth()->id().',ReportTemplateProcessed' => 'handleReportTemplateProcessed'];
+    }
+
+    public function handleReportTemplateProcessed(array $payload): void
+    {
+        if (($payload['owner_class'] ?? null) !== SurveyTemplate::class) {
+            return;
+        }
+
+        $this->resetPage();
+        if (($payload['status'] ?? null) === 'completed') {
+            $this->notifySuccess("Template laporan {$payload['name']} selesai diproses.");
+        } else {
+            $this->notifyError("Template laporan {$payload['name']} gagal diproses: ".($payload['error'] ?? 'unknown'));
+        }
     }
 
     public function updatingSearch()
@@ -269,6 +304,158 @@ class TemplateManagement extends Component
         $this->authorize('exportExcel', SurveyTemplate::class);
 
         return (new SurveyTemplateStructureExport)->download('template-struktur-survey.xlsx');
+    }
+
+    /**
+     * Modal gabungan unduh template — tiap opsi tetap digate permission-nya
+     * masing-masing di Blade (exportExcel untuk Excel, downloadTemplate untuk Word).
+     */
+    public function openDownloadModal()
+    {
+        $user = auth()->user();
+        if (! $user->can('exportExcel', SurveyTemplate::class) && ! $user->can('downloadTemplate', SurveyTemplate::class)) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh template.');
+
+            return;
+        }
+
+        $this->dispatch('open-modal', 'template-download-modal');
+    }
+
+    public function closeDownloadModal()
+    {
+        $this->dispatch('close-modal', 'template-download-modal');
+    }
+
+    // -----------------------------------------------------------------
+    //  Template laporan Word per template form (custom -> fallback default)
+    // -----------------------------------------------------------------
+
+    public function downloadDefaultTemplate(SurveyTemplateService $service)
+    {
+        try {
+            $this->authorize('downloadTemplate', SurveyTemplate::class);
+
+            return $service->downloadDefaultTemplate();
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh template laporan.');
+
+            return null;
+        }
+    }
+
+    public function downloadReportTemplate($id, SurveyTemplateService $service)
+    {
+        try {
+            $template = SurveyTemplate::findOrFail($id);
+            $this->authorize('downloadTemplate', $template);
+
+            $response = $service->downloadReportTemplate($template);
+            if (! $response) {
+                $this->notifyWarning('Template laporan custom tidak ditemukan.');
+
+                return null;
+            }
+
+            return $response;
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengunduh template laporan.');
+
+            return null;
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+
+            return null;
+        }
+    }
+
+    public function openReportTemplateModal($id)
+    {
+        $template = SurveyTemplate::findOrFail($id);
+        if (! auth()->user()->canAny(['uploadTemplate', 'downloadTemplate'], $template)) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengelola template laporan.');
+
+            return;
+        }
+
+        $this->uploadingTemplateId = $template->id;
+        $this->uploadingTemplateName = $template->name;
+        $this->reset(['reportTemplateFile']);
+        $this->resetValidation();
+        $this->dispatch('open-modal', 'report-template-modal');
+    }
+
+    public function closeReportTemplateModal()
+    {
+        $this->reset(['reportTemplateFile', 'uploadingTemplateId', 'uploadingTemplateName']);
+        $this->resetValidation();
+        $this->dispatch('close-modal', 'report-template-modal');
+    }
+
+    public function uploadReportTemplate(SurveyTemplateService $service)
+    {
+        try {
+            $template = SurveyTemplate::findOrFail($this->uploadingTemplateId);
+            $this->authorize('uploadTemplate', $template);
+            $this->validate([
+                'reportTemplateFile' => file_upload_validation_rule('report-template', true),
+            ], [], [
+                'reportTemplateFile' => 'file template laporan',
+            ]);
+        } catch (ValidationException $e) {
+            $this->notifyValidationError($e);
+            throw $e;
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk upload template laporan.');
+
+            return;
+        }
+
+        try {
+            $service->requestReportTemplateUpload($template, $this->reportTemplateFile, auth()->id());
+            $this->closeReportTemplateModal();
+            $this->notifySuccess("Template laporan {$template->name} sedang diproses.");
+        } catch (\Exception $e) {
+            report($e);
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
+    }
+
+    public function confirmDeleteReportTemplate($id)
+    {
+        try {
+            $template = SurveyTemplate::findOrFail($id);
+            $this->authorize('uploadTemplate', $template);
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk menghapus template laporan.');
+
+            return;
+        }
+
+        if (! $template->hasReportTemplate() && $template->report_template_path === null) {
+            $this->notifyWarning('Tidak ada template laporan custom untuk dihapus.');
+
+            return;
+        }
+
+        $this->deletingReportTemplateId = $template->id;
+        $this->deletingReportTemplateName = $template->name;
+        $this->showDeleteReportTemplateModal = true;
+    }
+
+    public function deleteReportTemplate(SurveyTemplateService $service)
+    {
+        try {
+            $template = SurveyTemplate::findOrFail($this->deletingReportTemplateId);
+            $this->authorize('uploadTemplate', $template);
+            $service->deleteReportTemplate($template);
+            $this->showDeleteReportTemplateModal = false;
+            $this->notifySuccess("Template laporan custom {$template->name} dihapus. Generate laporan kembali memakai template default.");
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk menghapus template laporan.');
+        } catch (\Exception $e) {
+            $this->notifyError('Terjadi kesalahan sistem. Silakan coba lagi.');
+        }
     }
 
     public function exportStructure($id)

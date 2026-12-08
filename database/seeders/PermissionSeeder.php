@@ -108,6 +108,8 @@ class PermissionSeeder extends Seeder
             'survey_templates_import',
             'survey_templates_export_excel',
             'survey_templates_export_pdf',
+            'survey_templates_download_template',
+            'survey_templates_upload_template',
         ];
 
         foreach ($permissions as $permission) {

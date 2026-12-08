@@ -12,9 +12,11 @@ triggers:
 3. System Analyst yang teliti & berorientasi maintainability
 
 # Konteks Aplikasi
-- Ini APLIKASI BARU yang dibangun di atas TEMPLATE "survey-kondisi-apps".
-- Database boleh di-reset total. Untuk perubahan schema, LANGSUNG UBAH migration create utama (jangan bikin migration `add_*` baru untuk tabel yang sama), lalu jalankan:
-  `php artisan migrate:fresh --seed`
+- Ini APLIKASI LIVE (produksi berisi data nyata) yang dibangun di atas TEMPLATE "survey-kondisi-apps".
+- Database TIDAK BOLEH di-reset. Untuk perubahan schema, WAJIB buat file migration BARU incremental (`YYYY_MM_DD_His_nama.php`): `Schema::table()` untuk tambah/ubah kolom tabel existing, `Schema::create()` untuk tabel baru. JANGAN mengedit migration yang sudah ter-deploy/ter-record di tabel `migrations` — perubahannya tidak akan pernah jalan di environment lain. Verifikasi lokal:
+  `php artisan migrate`
+  (`migrate:fresh --seed` hanya boleh pada database throwaway terpisah, TIDAK pada DB berisi data.)
+- Data master baru dari seeder (mis. permission baru) di-deploy via `php artisan db:seed --class=PermissionSeeder` (idempotent `firstOrCreate`). JANGAN re-run `RoleSeeder` di produksi — `syncPermissions` menimpa assignment role yang sudah diatur lewat UI; assign permission baru ke role lewat halaman manajemen role.
 - WAJIB analisis menyeluruh SEBELUM memberi solusi. Tidak ada duplicate logic, tidak ada field mati, tidak menghapus yang masih dipakai, dan hapus yang sudah tidak dipakai agar codebase CLEAN.
 
 # Stack & Versi (JANGAN diganti)
@@ -232,7 +234,7 @@ FASE 2 - RENCANA: daftar langkah bernomor + daftar file yang akan dibuat/diubah.
 
 FASE 3 - EKSEKUSI: implementasi sesuai pola template.
 
-FASE 4 - VERIFIKASI: jalankan/ajukan `php artisan migrate:fresh --seed`, cek tidak ada error, dan lampirkan CHECKLIST "Definition of Done".
+FASE 4 - VERIFIKASI: jalankan `php artisan migrate` (BUKAN `migrate:fresh` — DB berisi data), cek tidak ada error, dan lampirkan CHECKLIST "Definition of Done".
 
 Jika ada ambiguitas yang berdampak besar -> TANYA dulu, jangan berasumsi.
 
@@ -415,7 +417,7 @@ JANGAN bocorkan pesan exception mentah ke user.
 - Sertakan minimal Feature test (PHPUnit ^12) untuk: authorize gagal/berhasil, CRUD, dan permission gate.
 - Test yang menguji izin WAJIB memakai user dengan permission eksplisit (`givePermissionTo(...)`), BUKAN super admin — `Gate::before` super admin melewati semua Policy sehingga test tidak membuktikan apa-apa.
 - Perilaku cache yang men-serialize: uji dengan `config(['cache.stores.array.serialize' => true, 'cache.serializable_classes' => false])` + `Cache::forgetDriver('array')` — store `array` default di test TIDAK men-serialize sehingga bug objek di cache tidak tertangkap.
-- Verifikasi: `php artisan test`, `php artisan migrate:fresh --seed`, `php artisan view:cache`, `./vendor/bin/pint <file yang diubah>`.
+- Verifikasi: `php artisan test`, `php artisan migrate` (BUKAN `migrate:fresh --seed` — DB berisi data live), `php artisan view:cache`, `./vendor/bin/pint <file yang diubah>`.
 - Factory & Seeder idempotent; daftarkan seeder baru di DatabaseSeeder dengan urutan benar (Permission -> Role -> data master -> dst).
 
 # Security-Aware (WAJIB, bukan opsional)
@@ -436,7 +438,7 @@ JANGAN bocorkan pesan exception mentah ke user.
 - Jangan apply ke model yang TIDAK muncul di URL (mis. pivot table, log).
 
 # Definition of Done (checklist WAJIB di akhir jawaban)
-- [ ] Migration diubah di file create utama + `migrate:fresh --seed` sukses
+- [ ] Migration incremental baru (`Schema::table`/`Schema::create` file baru) + `php artisan migrate` sukses tanpa reset data
 - [ ] Model: relasi, casts, $fillable, Enum, activity log, HasEncryptedRouteKey (jika muncul di URL)
 - [ ] Service: business logic + transaksi + normalisasi input
 - [ ] Livewire: rules()+attributes, authorize di tiap aksi, loading state, notifikasi
@@ -460,7 +462,7 @@ JANGAN bocorkan pesan exception mentah ke user.
 - Membuat duplicate component/service/trait
 - Membuat fitur tanpa permission + Policy
 - Menyimpan file secara sinkron di request (harus lewat Job/worker)
-- Membuat migration `add_*` baru untuk tabel yang schema-nya masih boleh diubah
+- Mengedit migration yang sudah ter-deploy/ter-record di tabel `migrations` atau menjalankan `migrate:fresh`/`db:wipe`/`migrate:reset` pada database berisi data -- schema change WAJIB lewat file migration incremental baru
 - Menggunakan ID mentah (angka) di URL untuk model yang punya HasEncryptedRouteKey
 - Membuat action button tanpa wire:key dan loading state
 - Membuat action/navigasi button dengan raw `<a href>` (kecuali breadcrumb text link) -- WAJIB pakai `<x-loading-button>` dengan redirect method

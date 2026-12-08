@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Livewire\Pages\Dashboard;
 use App\Models\Ship;
 use App\Models\Survey;
+use App\Models\SurveyFolder;
 use App\Models\User;
 use App\Services\DashboardService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -126,6 +127,89 @@ class DashboardTest extends TestCase
         $data = app(DashboardService::class)->surveyAnalytics(2026);
         $this->assertSame(3.0, $data['averageScore']);
         $this->assertSame([2, 0, 0, 1], array_column($data['ratings'], 'count'));
+    }
+
+    public function test_folder_analytics_groups_per_folder_with_completion_and_rating(): void
+    {
+        $this->signIn(['dashboard_view', 'surveys_view']);
+
+        $folderA = SurveyFolder::create(['name' => 'Armada A']);
+        $folderB = SurveyFolder::create(['name' => 'Armada B']);
+        $folderC = SurveyFolder::create(['name' => 'Armada C']); // tanpa survey
+
+        Survey::create(['survey_number' => 'DASH-A1', 'ship_id' => Ship::firstOrCreate(['name' => 'S1'], ['status' => 'active'])->id, 'survey_folder_id' => $folderA->id, 'survey_date' => '2026-01-01', 'status' => 'completed', 'overall_cap_score' => 4]);
+        Survey::create(['survey_number' => 'DASH-A2', 'ship_id' => Ship::firstOrCreate(['name' => 'S1'], ['status' => 'active'])->id, 'survey_folder_id' => $folderA->id, 'survey_date' => '2026-02-01', 'status' => 'draft']);
+        Survey::create(['survey_number' => 'DASH-B1', 'ship_id' => Ship::firstOrCreate(['name' => 'S1'], ['status' => 'active'])->id, 'survey_folder_id' => $folderB->id, 'survey_date' => '2026-03-01', 'status' => 'completed', 'overall_cap_score' => 1]);
+        // Tanpa folder; metrik all-time (tidak mengikuti tahun)
+        $this->survey('2026-04-01', 'draft');
+        $this->survey('2025-01-01', 'completed', 4);
+        Survey::create(['survey_number' => 'DASH-DEL', 'ship_id' => Ship::firstOrCreate(['name' => 'S1'], ['status' => 'active'])->id, 'survey_folder_id' => $folderA->id, 'survey_date' => '2026-05-01', 'status' => 'completed'])->delete();
+
+        $data = app(DashboardService::class)->folderAnalytics();
+
+        // Semua folder tampil; urut aktivitas terbaru: Tanpa Folder (Apr) > Armada B (Mar) > Armada A (Feb) > Armada C (kosong)
+        $this->assertCount(4, $data);
+        $byName = collect($data)->keyBy('name');
+        $this->assertSame(['Tanpa Folder', 'Armada B', 'Armada A', 'Armada C'], array_column($data, 'name'));
+
+        $empty = $byName['Armada C'];
+        $this->assertSame(0, $empty['total']);
+        $this->assertSame(0, $empty['completed']);
+        $this->assertSame([], $empty['statuses']);
+        $this->assertNull($empty['avgScore']);
+        $this->assertNull($empty['latestAt']);
+
+        $a = $byName['Armada A'];
+        $this->assertSame(2, $a['total']);
+        $this->assertSame(1, $a['completed']);
+        $this->assertSame(50.0, $a['completionRate']);
+        $this->assertSame(4.0, $a['avgScore']);
+        $this->assertSame('CAP 1', $a['ratingLabel']);
+        $this->assertStringContainsString('folder=', $a['url']);
+        // Aktivitas terakhir = MAX survey_date (survey terhapus tidak ikut)
+        $this->assertSame('01 Feb 2026', $a['latestAt']);
+
+        $b = $byName['Armada B'];
+        $this->assertSame(1.0, $b['avgScore']);
+        $this->assertSame('CAP 4', $b['ratingLabel']);
+
+        $root = $byName['Tanpa Folder'];
+        $this->assertSame(2, $root['total']);
+        $this->assertSame(1, $root['completed']);
+        $this->assertSame(4.0, $root['avgScore']);
+        $this->assertSame('CAP 1', $root['ratingLabel']);
+        $this->assertSame(route('surveys.index'), $root['url']);
+        // Rincian per status hanya memuat status dengan hitungan > 0
+        $statusMap = collect($byName['Armada A']['statuses'])->keyBy('label');
+        $this->assertSame(1, $statusMap['Selesai']['count']);
+        $this->assertSame(1, $statusMap['Draft']['count']);
+    }
+
+    public function test_recent_surveys_returns_latest_across_years(): void
+    {
+        $this->signIn(['dashboard_view', 'surveys_view']);
+        $folder = SurveyFolder::create(['name' => 'Dock 1']);
+        Survey::create(['survey_number' => 'DASH-R1', 'ship_id' => Ship::firstOrCreate(['name' => 'Kapal Uji'], ['status' => 'active'])->id, 'survey_folder_id' => $folder->id, 'survey_date' => '2024-01-01', 'status' => 'completed', 'overall_cap_score' => 3.8]);
+        $this->survey('2026-06-01', 'in_progress');
+        $this->survey('2026-07-01', 'draft')->delete();
+
+        $data = app(DashboardService::class)->recentSurveys();
+
+        $this->assertCount(2, $data);
+        $this->assertSame('Dashboard Ship', $data[0]['ship']);
+        $this->assertSame('Berjalan', $data[0]['statusLabel']);
+        $this->assertNull($data[0]['ratingLabel']);
+        $this->assertSame('Kapal Uji', $data[1]['ship']);
+        $this->assertSame('Dock 1', $data[1]['folder']);
+        $this->assertSame('CAP 1', $data[1]['ratingLabel']);
+        $this->assertStringContainsString('surveys/', $data[0]['url']);
+    }
+
+    public function test_folder_analytics_requires_both_permissions(): void
+    {
+        $this->signIn(['dashboard_view']);
+        $this->expectException(AuthorizationException::class);
+        app(DashboardService::class)->folderAnalytics();
     }
 
     public function test_livewire_root_contains_the_entire_dashboard_after_repeated_year_changes(): void
