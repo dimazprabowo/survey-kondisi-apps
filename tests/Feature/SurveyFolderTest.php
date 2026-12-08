@@ -267,6 +267,19 @@ class SurveyFolderTest extends TestCase
         $this->assertSame(1, $folders->first()->matched_surveys_count);
     }
 
+    public function test_search_finds_snapshot_ship_name_without_ship_id(): void
+    {
+        $this->makeSurvey('SVY-0001', null, [
+            'ship_id' => null,
+            'ship_snapshot' => ['attributes' => ['name' => 'ROYAL PALMA 1', 'ship_type' => 'Oil Barge']],
+        ]);
+        $this->makeSurvey('SVY-0002'); // Alpha — tidak cocok
+
+        $component = Livewire::test(SurveyManagement::class)->set('search', 'royal palma');
+
+        $this->assertSame(['SVY-0001'], $component->viewData('surveys')->pluck('survey_number')->all());
+    }
+
     public function test_folder_name_match_still_shows_when_surveys_fail_other_filters(): void
     {
         $folderA = SurveyFolder::create(['name' => 'Arsip Lama']);

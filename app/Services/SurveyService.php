@@ -111,7 +111,10 @@ class SurveyService
                 ->orWhere('location', $operator, "%{$search}%")
                 ->orWhereHas('ship', function ($sq) use ($search, $operator) {
                     $sq->where('name', $operator, "%{$search}%");
-                });
+                })
+                // Survey "Kapal Baru" (ship_id null) tidak punya relasi ship —
+                // namanya hidup di ship_snapshot JSON; cari juga ke sana.
+                ->orWhere('ship_snapshot->attributes->name', $operator, "%{$search}%");
         });
     }
 
