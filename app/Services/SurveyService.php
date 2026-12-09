@@ -1093,6 +1093,7 @@ class SurveyService
                             'ship_type' => $survey->shipSnapshotValue('ship_type') ?? '-',
                             'survey_date' => $survey->survey_date?->format('d/m/Y') ?? '-',
                             'status' => $survey->status->label(),
+                            'ship_attrs' => self::shipSnapshotAttrs($survey),
                             'values' => $values,
                         ];
                     })
@@ -1101,6 +1102,23 @@ class SurveyService
                 return ['columns' => $columns, 'rows' => $rows];
             })
             ->all();
+    }
+
+    /**
+     * Particulars kapal dari snapshot survey (fallback relasi ship) untuk
+     * kolom "Data Kapal" export CAP — enum di-resolve ke label-nya.
+     */
+    protected static function shipSnapshotAttrs(Survey $survey): array
+    {
+        $attrs = [];
+        foreach (ShipService::SNAPSHOT_FIELDS as $field) {
+            $v = $survey->shipSnapshotValue($field);
+            $attrs[$field] = $v instanceof \BackedEnum
+                ? (method_exists($v, 'label') ? $v->label() : $v->value)
+                : $v;
+        }
+
+        return $attrs;
     }
 
     /**

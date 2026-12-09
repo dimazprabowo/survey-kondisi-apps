@@ -45,7 +45,8 @@ class ReportEditor extends Component
 
     /**
      * Konten narasi per section: key => string.
-     * Key tetap: executive_summary, bab1_intro, cap_standards, memoranda.
+     * Key tetap: executive_summary, bab1_intro, cap_standards, memoranda,
+     * cap_breakdown_intro, benchmark_intro, benchmark_closing, temuan_intro.
      * Key dinamis: finding_{catId}, saran_{catId}.
      */
     public array $sectionContent = [];
@@ -131,6 +132,10 @@ class ReportEditor extends Component
             'sectionContent.bab1_intro' => 'narasi pembuka BAB I',
             'sectionContent.cap_standards' => 'daftar standar CAP',
             'sectionContent.memoranda' => 'memoranda',
+            'sectionContent.cap_breakdown_intro' => 'kalimat pembuka tabel CAP breakdown',
+            'sectionContent.benchmark_intro' => 'narasi pembuka grafik benchmark',
+            'sectionContent.benchmark_closing' => 'narasi penutup grafik benchmark',
+            'sectionContent.temuan_intro' => 'narasi pembuka tabel temuan',
         ];
 
         foreach ($this->categories as $cat) {

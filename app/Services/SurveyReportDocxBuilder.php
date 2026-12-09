@@ -433,6 +433,9 @@ class SurveyReportDocxBuilder
         return [
             'exec_summary' => $this->buildExecSummary($data),
             'cap_breakdown' => $this->buildCapBreakdown($data),
+            'benchmark_intro' => $this->buildReportNarrative($data, 'benchmark_intro'),
+            'benchmark_closing' => $this->buildReportNarrative($data, 'benchmark_closing'),
+            'temuan_intro' => $this->buildReportNarrative($data, 'temuan_intro'),
             'temuan_table' => $this->buildFindingsTable($data),
             'bab1_intro' => $this->buildBab1Intro($data),
             'bab1_standards' => $this->buildBab1Standards($data),
@@ -466,25 +469,70 @@ class SurveyReportDocxBuilder
 
         // Kalimat pembuka tabel breakdown — mulai halaman baru seperti master;
         // "Overall CAP Rating" dan "Overall CAP Rating sebesar X,XX" bold sesuai master.
-        $rating = CapRating::fromScore($data['overallCap']);
         $boldPhrases = ['Overall CAP Rating'];
         if ($data['overallCap'] !== null) {
             array_unshift($boldPhrases, 'Overall CAP Rating sebesar '.number_format($data['overallCap'], 2));
         }
         $xml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
-        $xml .= $this->p(
-            'Tabel berikut menyajikan rincian Overall CAP Rating hasil survei kondisi kapal '
-            .($data['ship']?->name ?? '-').', yang diperoleh dari rata-rata penilaian pada komponen pemeriksaan utama.'
-            .($data['overallCap'] !== null
-                ? ' Berdasarkan hasil penilaian, kapal ini memperoleh Overall CAP Rating sebesar '
-                    .number_format($data['overallCap'], 2)
-                    .($rating !== null ? ' dengan kategori '.$rating->label().' ('.$rating->description().')' : '')
-                    .'. Adapun rincian penilaian sebagai berikut:'
-                : ''),
-            ['line' => 360, 'size' => 24, 'boldPhrases' => $boldPhrases]
-        );
+        $intro = $this->capBreakdownIntroText($data);
+        if ($intro !== '') {
+            $xml .= $this->buildParagraphs($intro, [
+                'line' => 360, 'size' => 24, 'boldPhrases' => $boldPhrases,
+            ]);
+        }
 
         return $xml;
+    }
+
+    /**
+     * Teks pembuka tabel CAP breakdown dari section 'cap_breakdown_intro'
+     * (editable di ReportEditor). Token dinamis di-resolve di sini:
+     * {nama_kapal}, {overall_cap}, {cap_kategori}, {cap_deskripsi}, dan
+     * {cap_kesimpulan} (kalimat rating lengkap — kosong bila skor null).
+     */
+    protected function capBreakdownIntroText(array $data): string
+    {
+        $content = trim((string) $this->section($data, 'cap_breakdown_intro'));
+
+        if ($content === '') {
+            return '';
+        }
+
+        $overall = $data['overallCap'];
+        $rating = CapRating::fromScore($overall);
+        $kesimpulan = $overall !== null
+            ? ' Berdasarkan hasil penilaian, kapal ini memperoleh Overall CAP Rating sebesar '
+                .number_format($overall, 2)
+                .($rating !== null ? ' dengan kategori '.$rating->label().' ('.$rating->description().')' : '')
+                .'. Adapun rincian penilaian sebagai berikut:'
+            : '';
+
+        return strtr($content, [
+            '{nama_kapal}' => $data['ship']?->name ?? '-',
+            '{overall_cap}' => $overall !== null ? number_format($overall, 2) : '-',
+            '{cap_kategori}' => $rating?->label() ?? '-',
+            '{cap_deskripsi}' => $rating?->description() ?? '-',
+            '{cap_kesimpulan}' => $kesimpulan,
+        ]);
+    }
+
+    /**
+     * Narasi sekitar grafik benchmark / tabel temuan dari section editable
+     * (benchmark_intro, benchmark_closing, temuan_intro). Token dinamis
+     * di-resolve di sini: {nama_kapal}, {tipe_kapal} (fallback 'sejenis'
+     * bila tipe kosong), dan {jumlah_pembanding} (jumlah titik benchmark).
+     * Satu baris = satu paragraf, format mengikuti halaman executive
+     * summary master (Garamond 12pt, spasi 1.5).
+     */
+    protected function buildReportNarrative(array $data, string $key): string
+    {
+        $content = strtr($this->section($data, $key), [
+            '{nama_kapal}' => $data['ship']?->name ?? '-',
+            '{tipe_kapal}' => $data['ship']?->ship_type ?: 'sejenis',
+            '{jumlah_pembanding}' => (string) count($data['benchmark']['points'] ?? []),
+        ]);
+
+        return $this->buildParagraphs($content, ['line' => 360, 'size' => 24]);
     }
 
     protected function buildCapBreakdown(array $data): string

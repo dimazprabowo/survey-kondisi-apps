@@ -227,17 +227,17 @@
                                 <x-text-input wire:model="certificates.{{ $index }}.next_2_date" id="cert_next2_{{ $index }}" type="date" class="mt-1 block w-full" />
                                 <x-input-error :messages="$errors->get('certificates.'.$index.'.next_2_date')" class="mt-2" />
                             </div>
-                            <div class="flex items-end gap-2">
-                                <div class="flex-1">
-                                    <x-input-label for="cert_postpone_{{ $index }}" value="Postpone" />
-                                    <x-text-input wire:model="certificates.{{ $index }}.postpone_date" id="cert_postpone_{{ $index }}" type="date" class="mt-1 block w-full" />
-                                    <x-input-error :messages="$errors->get('certificates.'.$index.'.postpone_date')" class="mt-2" />
+                            <div>
+                                <x-input-label for="cert_postpone_{{ $index }}" value="Postpone" />
+                                <div class="mt-1 flex items-center gap-2">
+                                    <x-text-input wire:model="certificates.{{ $index }}.postpone_date" id="cert_postpone_{{ $index }}" type="date" class="block w-full min-w-0" />
+                                    <x-loading-button type="button" wire:click="confirmRemoveCertificate({{ $index }})"
+                                        target="confirmRemoveCertificate({{ $index }})"
+                                        variant="icon-red" icon="delete"
+                                        wire:key="btn-remove-cert-{{ $cert['row_key'] }}-{{ $index }}"
+                                        title="Hapus sertifikat" class="shrink-0" />
                                 </div>
-                                <x-loading-button type="button" wire:click="confirmRemoveCertificate({{ $index }})"
-                                    target="confirmRemoveCertificate({{ $index }})"
-                                    variant="icon-red" icon="delete"
-                                    wire:key="btn-remove-cert-{{ $cert['row_key'] }}-{{ $index }}"
-                                    title="Hapus sertifikat" />
+                                <x-input-error :messages="$errors->get('certificates.'.$index.'.postpone_date')" class="mt-2" />
                             </div>
                         </div>
                     @empty

@@ -532,6 +532,147 @@ class SurveyReportTest extends TestCase
         }
     }
 
+    public function test_cap_breakdown_intro_terseed_backfill_dan_resolve_token(): void
+    {
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        // Section terseed dengan default bertoken dinamis.
+        $section = $report->sections->firstWhere('key', 'cap_breakdown_intro');
+        $this->assertNotNull($section);
+        $this->assertStringContainsString('{nama_kapal}', $section->content);
+        $this->assertStringContainsString('{cap_kesimpulan}', $section->content);
+
+        // Report lama tanpa key → backfill di getOrCreate berikutnya.
+        $report->sections()->where('key', 'cap_breakdown_intro')->delete();
+        $report = $service->getOrCreate($survey);
+        $this->assertNotNull($report->sections->firstWhere('key', 'cap_breakdown_intro'));
+
+        // Default ter-resolve saat generate: token hilang, nama kapal muncul.
+        $path = app(SurveyReportDocxBuilder::class)->build($report);
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($path, \ZipArchive::CHECKCONS) === true);
+            $xml = $zip->getFromName('word/document.xml');
+            $zip->close();
+
+            $this->assertIsString($xml);
+            $this->assertStringNotContainsString('{nama_kapal}', $xml);
+            $this->assertStringNotContainsString('{cap_kesimpulan}', $xml);
+            $this->assertStringContainsString('KMP. TEST', $xml);
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_cap_breakdown_intro_kustom_dipakai_apa_adanya_di_docx(): void
+    {
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        $service->saveSections($report->fresh(), [
+            'cap_breakdown_intro' => 'Kalimat pembuka kustom XYZ tanpa token.',
+        ]);
+        $path = app(SurveyReportDocxBuilder::class)->build($report->fresh());
+
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($path, \ZipArchive::CHECKCONS) === true);
+            $xml = $zip->getFromName('word/document.xml');
+            $zip->close();
+
+            $this->assertIsString($xml);
+            $this->assertStringContainsString('Kalimat pembuka kustom XYZ tanpa token.', $xml);
+            // Kalimat kesimpulan default tidak lagi dirender.
+            $this->assertStringNotContainsString('Adapun rincian penilaian sebagai berikut', $xml);
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_narasi_benchmark_dan_temuan_terseed_backfill_dan_resolve_token(): void
+    {
+        $this->ship->update(['ship_type' => 'Ro-Ro Passenger']);
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        foreach (['benchmark_intro', 'benchmark_closing', 'temuan_intro'] as $key) {
+            $section = $report->sections->firstWhere('key', $key);
+            $this->assertNotNull($section, "Section {$key} tidak terseed");
+        }
+        $this->assertStringContainsString('{nama_kapal}', $report->sections->firstWhere('key', 'benchmark_intro')->content);
+        $this->assertStringContainsString('{tipe_kapal}', $report->sections->firstWhere('key', 'benchmark_intro')->content);
+
+        // Report lama tanpa key → backfill di getOrCreate berikutnya.
+        $report->sections()->whereIn('key', ['benchmark_intro', 'benchmark_closing', 'temuan_intro'])->delete();
+        $report = $service->getOrCreate($survey);
+        foreach (['benchmark_intro', 'benchmark_closing', 'temuan_intro'] as $key) {
+            $this->assertNotNull($report->sections->firstWhere('key', $key), "Section {$key} tidak di-backfill");
+        }
+
+        // Default ter-resolve saat generate: token hilang, marker terganti.
+        $path = app(SurveyReportDocxBuilder::class)->build($report);
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($path, \ZipArchive::CHECKCONS) === true);
+            $xml = $zip->getFromName('word/document.xml');
+            $zip->close();
+
+            $this->assertIsString($xml);
+            foreach (['benchmark_intro', 'benchmark_closing', 'temuan_intro'] as $marker) {
+                $this->assertStringNotContainsString('${'.$marker.'}', $xml);
+            }
+            $this->assertStringNotContainsString('{nama_kapal}', $xml);
+            $this->assertStringNotContainsString('{tipe_kapal}', $xml);
+            $this->assertStringNotContainsString('{jumlah_pembanding}', $xml);
+            $this->assertStringContainsString('KMP. TEST', $xml);
+            // Tipe kapal dari token, bukan hardcode master.
+            $this->assertStringContainsString('database kapal '.$this->ship->ship_type, $xml);
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    public function test_narasi_temuan_intro_kustom_dipakai_apa_adanya_di_docx(): void
+    {
+        $survey = $this->createSurvey();
+        $service = new SurveyReportService(new SurveyService);
+        $report = $service->getOrCreate($survey);
+
+        $service->saveSections($report->fresh(), [
+            'temuan_intro' => 'Pengantar temuan kustom ABC.',
+            'benchmark_closing' => 'Penutup grafik kustom DEF.',
+        ]);
+        $path = app(SurveyReportDocxBuilder::class)->build($report->fresh());
+
+        try {
+            $zip = new \ZipArchive;
+            $this->assertTrue($zip->open($path, \ZipArchive::CHECKCONS) === true);
+            $xml = $zip->getFromName('word/document.xml');
+            $zip->close();
+
+            $this->assertIsString($xml);
+            $this->assertStringContainsString('Pengantar temuan kustom ABC.', $xml);
+            $this->assertStringContainsString('Penutup grafik kustom DEF.', $xml);
+            // Narasi default tidak lagi dirender.
+            $this->assertStringNotContainsString('Grafik diatas menunjukan posisi', $xml);
+            $this->assertStringNotContainsString('Tabel berikut menyajikan ringkasan hasil temuan inspeksi', $xml);
+        } finally {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
     public function test_template_menyimpan_daftar_isi_master_dan_update_fields(): void
     {
         // Template wajib hasil build_report_template.php dari master. Bila

@@ -38,12 +38,12 @@
              aksi sekunder turun ke baris sendiri mengisi lebar penuh di mobile -->
         <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
             @can('surveys_export_excel')
-                <x-loading-button wire:click="openExportModal('excel')" target="openExportModal('excel')" variant="success" size="md" loadingText="Exporting..." title="Export Excel" icon="excel" class="lg:order-1">
+                <x-loading-button wire:click="openExportModal" target="openExportModal" variant="success" size="md" loadingText="Exporting..." title="Export Excel" icon="excel" class="lg:order-1">
                     Excel
                 </x-loading-button>
             @endcan
             @can('surveys_export_pdf')
-                <x-loading-button wire:click="openExportModal('pdf')" target="openExportModal('pdf')" variant="danger" size="md" loadingText="Exporting..." title="Export PDF" icon="pdf" class="lg:order-2">
+                <x-loading-button wire:click="exportPdf" target="exportPdf" variant="danger" size="md" loadingText="Exporting..." title="Export PDF" icon="pdf" class="lg:order-2">
                     PDF
                 </x-loading-button>
             @endcan
@@ -356,7 +356,7 @@
     <x-modal name="survey-export-modal" maxWidth="md">
         <div class="p-6">
             <h3 class="text-lg font-semibold text-gray-900 dark:text-white">
-                Export {{ $exportFormat === 'pdf' ? 'PDF' : 'Excel' }}
+                Export Excel
             </h3>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 Pilih jenis data yang ingin diunduh.

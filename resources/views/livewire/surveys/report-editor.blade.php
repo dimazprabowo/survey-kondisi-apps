@@ -381,19 +381,21 @@
                         </div>
                     </div>
 
-                    <p class="mt-8 pt-6 border-t border-dashed border-gray-300 dark:border-gray-600 text-justify text-base">
-                        Tabel berikut menyajikan rincian <span class="font-bold">Overall CAP Rating</span>
-                        hasil survei kondisi kapal
-                        {{ $ship?->name ?? '-' }}, yang diperoleh dari rata-rata penilaian pada komponen
-                        pemeriksaan utama.
-                        @php $overallCap = $this->overallAvg($bab3Categories); @endphp
-                        @if($overallCap !== null)
-                            @php $overallRating = \App\Enums\CapRating::fromScore($overallCap); @endphp
-                            Berdasarkan hasil penilaian, kapal ini memperoleh
-                            <span class="font-bold">Overall CAP Rating sebesar {{ number_format($overallCap, 2) }}</span>@if($overallRating) dengan kategori {{ $overallRating->label() }} ({{ $overallRating->description() }})@endif.
-                            Adapun rincian penilaian sebagai berikut:
-                        @endif
-                    </p>
+                    @php $overallCap = $this->overallAvg($bab3Categories); @endphp
+                    @php $overallRating = $overallCap !== null ? \App\Enums\CapRating::fromScore($overallCap) : null; @endphp
+                    <div class="mt-8 pt-6 border-t border-dashed border-gray-300 dark:border-gray-600">
+                        <x-input-label for="cap_breakdown_intro" value="Kalimat pembuka tabel Overall CAP Rating Breakdown" class="sr-only" />
+                        <textarea wire:model="sectionContent.cap_breakdown_intro" id="cap_breakdown_intro" rows="2"
+                            x-autogrow
+                            placeholder="Kalimat pembuka tabel Overall CAP Rating Breakdown"
+                            class="{{ $paperTextarea }} text-justify"></textarea>
+                        <x-input-error :messages="$errors->get('sectionContent.cap_breakdown_intro')" class="mt-1" />
+                        <p class="mt-1 text-xs text-gray-400 dark:text-gray-500" style="{{ $sans }}">
+                            Token <code>{nama_kapal}</code>, <code>{overall_cap}</code>, <code>{cap_kategori}</code>,
+                            <code>{cap_deskripsi}</code>, dan <code>{cap_kesimpulan}</code> (kalimat rating otomatis)
+                            diganti saat dokumen dibuat.
+                        </p>
+                    </div>
 
                     <div class="mt-2 overflow-hidden border border-gray-500 dark:border-gray-400 text-sm">
                         <div class="bg-[#4472C4] px-3 py-3 flex items-center justify-center text-center font-bold text-white">Overall CAP Rating Breakdown</div>
@@ -431,15 +433,19 @@
                         </div>
                     </div>
 
-                    <p class="mt-4 text-justify">
-                        Sebagai bahan pembanding, dilakukan analisis benchmarking terhadap database kapal
-                        RoRo Passenger yang telah diinspeksi oleh PT. Biro Klasifikasi Indonesia sepanjang
-                        tahun 2025, dengan memetakan hubungan antara umur kapal dan overall CAP rating.
-                        Grafik berikut menunjukkan posisi {{ $ship?->name ?? '-' }} (titik merah)
-                        dibandingkan dengan sebaran data kapal-kapal sejenis (titik biru), sebagai acuan
-                        untuk menilai kewajaran kondisi kapal relatif terhadap populasi kapal dengan
-                        rentang umur yang sama.
-                    </p>
+                    <div class="mt-4">
+                        <x-input-label for="benchmark_intro" value="Narasi pembuka grafik benchmark" class="sr-only" />
+                        <textarea wire:model="sectionContent.benchmark_intro" id="benchmark_intro" rows="3"
+                            x-autogrow
+                            placeholder="Narasi pembuka grafik benchmark"
+                            class="{{ $paperTextarea }} text-justify"></textarea>
+                        <x-input-error :messages="$errors->get('sectionContent.benchmark_intro')" class="mt-1" />
+                        <p class="mt-1 text-xs text-gray-400 dark:text-gray-500" style="{{ $sans }}">
+                            Token <code>{nama_kapal}</code>, <code>{tipe_kapal}</code>, dan
+                            <code>{jumlah_pembanding}</code> (jumlah titik data benchmark)
+                            diganti saat dokumen dibuat.
+                        </p>
+                    </div>
                     <div class="mx-auto my-3 max-w-md">
                         {{-- Kontrol editor: generate grafik terpisah + pilihan sertakan di dokumen --}}
                         <div class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/40 px-2.5 py-1.5" style="{{ $sans }}">
@@ -484,22 +490,23 @@
                             </p>
                         @endif
                     </div>
-                    <p class="text-justify">
-                        Grafik diatas menunjukan posisi {{ $ship?->name ?? '-' }} terhadap data kapal
-                        pembanding yang telah diinspeksi oleh PT. Biro Klasifikasi Indonesia pada tahun
-                        2025, dengan membandingan overall rating CAP dengan umur kapal.
-                    </p>
+                    <x-input-label for="benchmark_closing" value="Narasi penutup grafik benchmark" class="sr-only" />
+                    <textarea wire:model="sectionContent.benchmark_closing" id="benchmark_closing" rows="2"
+                        x-autogrow
+                        placeholder="Narasi penutup grafik benchmark"
+                        class="{{ $paperTextarea }} text-justify"></textarea>
+                    <x-input-error :messages="$errors->get('sectionContent.benchmark_closing')" class="mt-1" />
                 </div>
 
                 <!-- Tabel temuan: struktur otomatis, kolom Keterangan editable -->
                 <div class="{{ $autoZone }}">
                     <span class="{{ $autoTag }}" style="{{ $sans }}">Tabel otomatis — isi kolom Keterangan</span>
-                    <p class="text-justify">
-                        Tabel berikut menyajikan ringkasan hasil temuan inspeksi visual pada masing-masing
-                        item pemeriksaan sesuai kategori CAP beserta dokumentasi foto sebagai terhadap
-                        temuan utama. Uraian keterangan pada setiap item menggambarkan kondisi umum yang
-                        ditemukan di lapangan dan indikasi kerusakan.
-                    </p>
+                    <x-input-label for="temuan_intro" value="Narasi pembuka tabel temuan" class="sr-only" />
+                    <textarea wire:model="sectionContent.temuan_intro" id="temuan_intro" rows="3"
+                        x-autogrow
+                        placeholder="Narasi pembuka tabel ringkasan temuan"
+                        class="{{ $paperTextarea }} text-justify"></textarea>
+                    <x-input-error :messages="$errors->get('sectionContent.temuan_intro')" class="mt-1" />
                     <div class="mt-2 overflow-x-auto custom-scrollbar">
                         <table class="w-full border-collapse border border-gray-400 dark:border-gray-500">
                             <thead>

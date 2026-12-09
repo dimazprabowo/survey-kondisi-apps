@@ -71,9 +71,6 @@ class SurveyManagement extends Component
 
     public string $deletingFolderName = '';
 
-    // State modal pilihan export: 'excel' atau 'pdf' (dibuka via open-modal)
-    public string $exportFormat = 'excel';
-
     // State modal pindah survey ke folder ('' = keluarkan ke root)
     public ?int $movingSurveyId = null;
 
@@ -630,28 +627,26 @@ class SurveyManagement extends Component
     }
 
     /**
-     * Buka modal pilihan data export (normal vs ringkasan CAP per tipe kapal).
+     * Buka modal pilihan data export Excel (normal vs ringkasan CAP per
+     * tipe kapal). PDF diunduh langsung tanpa modal via exportPdf().
      */
-    public function openExportModal(string $format)
+    public function openExportModal()
     {
-        $this->authorize($format === 'pdf' ? 'exportPdf' : 'exportExcel', Survey::class);
-        $this->exportFormat = $format;
+        $this->authorize('exportExcel', Survey::class);
         $this->dispatch('open-modal', 'survey-export-modal');
     }
 
     /**
-     * Jalankan export sesuai pilihan di modal: 'normal' = flat list seperti
-     * sekarang, 'cap' = executive summary per tipe kapal/template form.
+     * Jalankan export Excel sesuai pilihan di modal: 'normal' = flat list
+     * seperti sekarang, 'cap' = executive summary per tipe kapal/template form.
      */
     public function runExport(string $mode)
     {
         $this->dispatch('close-modal', 'survey-export-modal');
 
-        return match ([$this->exportFormat, $mode]) {
-            ['excel', 'normal'] => $this->exportExcel(),
-            ['excel', 'cap'] => $this->exportCapExcel(),
-            ['pdf', 'normal'] => $this->exportPdf(app(SurveyService::class)),
-            ['pdf', 'cap'] => $this->exportCapPdf(app(SurveyService::class)),
+        return match ($mode) {
+            'normal' => $this->exportExcel(),
+            'cap' => $this->exportCapExcel(),
             default => $this->notifyError('Format export tidak dikenal.'),
         };
     }
@@ -674,22 +669,6 @@ class SurveyManagement extends Component
         ))->download('survey-cap-summary-'.now()->format('Y-m-d-His').'.xlsx');
     }
 
-    public function exportCapPdf(SurveyService $service)
-    {
-        $this->authorize('exportPdf', Survey::class);
-
-        $pdf = Pdf::loadView('exports.surveys-cap-pdf', [
-            'groups' => $service->capSummaryGroups($this->exportScopedSurveys()->get()),
-            'folderName' => $this->folderId ? SurveyFolder::find($this->folderId)?->name : null,
-        ]);
-        $pdf->setPaper('a4', 'landscape');
-
-        return response()->streamDownload(
-            fn () => print ($pdf->output()),
-            'survey-cap-summary-'.now()->format('Y-m-d-His').'.pdf'
-        );
-    }
-
     public function exportExcel()
     {
         $this->authorize('exportExcel', Survey::class);
@@ -705,11 +684,11 @@ class SurveyManagement extends Component
 
     /**
      * Query survey mengikuti filter halaman + scope folder + seleksi —
-     * dipakai bersama export PDF normal dan ringkasan CAP.
+     * dipakai export PDF data normal.
      */
     protected function exportScopedSurveys(): Builder
     {
-        $query = Survey::with(['ship:id,name,code,year_built,ship_type', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
+        $query = Survey::with(['ship:id,name,year_built,ship_type', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
         app(SurveyService::class)->applyFilters($query, $this->search, $this->statusFilter, $this->shipFilter ? (int) $this->shipFilter : null);
 
         return $query

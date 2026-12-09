@@ -285,9 +285,15 @@ foreach (range(23, 36) as $i) {
 }
 
 // ---------------------------------------------------------------------
-// 5. Paragraf gambar grafik benchmark (child 40) -> ${benchmark_chart}
+// 5. Paragraf narasi sekitar grafik benchmark -> marker editable:
+//    child 39 (intro), 40 (gambar grafik), 41 (penutup), dan 46
+//    (intro tabel temuan). Marker ${...} diganti blok XML di builder,
+//    kontennya editable per laporan via section ber-key tetap.
 // ---------------------------------------------------------------------
+$setParagraphText($children[39], '${benchmark_intro}');
 $setParagraphText($children[40], '${benchmark_chart}');
+$setParagraphText($children[41], '${benchmark_closing}');
+$setParagraphText($children[46], '${temuan_intro}');
 
 // ---------------------------------------------------------------------
 // 6. Tabel ringkasan temuan (child 47) -> marker ${temuan_table}
@@ -621,6 +627,7 @@ rename($tmpTarget, $target);
 $check = file_get_contents('zip://'.realpath($target).'#word/document.xml');
 $markers = ['report_no', 'ship_name', 'report_title', 'approval_place_date', 'approver_name',
     'inspector_1', 'inspector_2', 'exec_summary', 'cap_breakdown', 'benchmark_chart',
+    'benchmark_intro', 'benchmark_closing', 'temuan_intro',
     'temuan_table', 'bab1_standards', 'status_class_table', 'memoranda',
     'bab3', 'bab4', 'sp_name', 'sp_main_engine', 'sp_aux_power'];
 $missing = array_filter($markers, fn ($m) => ! str_contains($check, '${'.$m.'}'));

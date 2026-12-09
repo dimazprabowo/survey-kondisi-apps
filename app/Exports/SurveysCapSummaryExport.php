@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Survey;
+use App\Services\ShipService;
 use App\Services\SurveyService;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\Export;
@@ -39,7 +40,7 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
     public function sheets(): array
     {
         $service = app(SurveyService::class);
-        $query = Survey::with(['ship:id,name,ship_type', 'template:id,name']);
+        $query = Survey::with(['ship', 'template:id,name']);
         $service->applyFilters($query, $this->search, $this->statusFilter, $this->shipId);
 
         if ($this->folderId === false) {
@@ -53,13 +54,17 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
 
         $groups = $service->capSummaryGroups($query->get());
 
+        // Kolom Data Kapal dari snapshot — nama & jenis kapal diskip karena
+        // sudah ada di kolom meta.
+        $shipFields = array_diff_key(ShipService::fieldLabels(), array_flip(['name', 'ship_type']));
+
         if ($groups === []) {
-            return [self::makeSheet('CAP', [], [])];
+            return [self::makeSheet('CAP', $shipFields, [], [])];
         }
 
         $sheets = [];
         foreach ($groups as $templateName => $group) {
-            $sheets[] = self::makeSheet(self::sheetTitle($templateName, array_keys($sheets)), $group['columns'], $group['rows']);
+            $sheets[] = self::makeSheet(self::sheetTitle($templateName, array_keys($sheets)), $shipFields, $group['columns'], $group['rows']);
         }
 
         return $sheets;
@@ -80,15 +85,22 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
         return $title;
     }
 
-    protected static function makeSheet(string $title, array $columns, array $rows): object
+    protected static function makeSheet(string $title, array $shipFields, array $columns, array $rows): object
     {
         $meta = ['No', 'Nama Kapal', 'Tipe Kapal', 'Tanggal Survey', 'Status'];
-        $columnCount = count($meta) + array_sum(array_map(fn ($c) => count($c['subs']), $columns));
+        $shipCount = count($shipFields);
+        $columnCount = count($meta) + $shipCount + array_sum(array_map(fn ($c) => count($c['subs']), $columns));
 
-        // Baris 1: judul; baris 2: header meta + label kategori; baris 3: sub-kolom.
-        $head1 = array_merge(['CAP Item Pemeriksaan'], array_fill(0, max(0, $columnCount - 1), ''));
-        $head2 = $meta;
-        $head3 = array_fill(0, count($meta), '');
+        // Baris 1: meta (merge 1:3) + "Data Kapal" (merge 1:2) + judul
+        // "CAP Item Pemeriksaan" hanya di atas kolom kategori.
+        // Baris 2: label kategori; baris 3: field kapal + sub-kategori.
+        $head1 = array_merge(
+            $meta,
+            ['Data Kapal'], array_fill(0, $shipCount - 1, ''),
+            ['CAP Item Pemeriksaan'], array_fill(0, max(0, $columnCount - count($meta) - $shipCount - 1), '')
+        );
+        $head2 = array_fill(0, count($meta) + $shipCount, '');
+        $head3 = array_merge(array_fill(0, count($meta), ''), array_values($shipFields));
         foreach ($columns as $cat) {
             $head2 = array_merge($head2, [$cat['label']], array_fill(0, count($cat['subs']) - 1, ''));
             $head3 = array_merge($head3, $cat['subs']);
@@ -98,17 +110,24 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
         foreach ($rows as $i => $row) {
             $body[] = array_merge(
                 [$i + 1, $row['ship_name'], $row['ship_type'], $row['survey_date'], $row['status']],
+                array_map(fn ($f) => ($row['ship_attrs'][$f] ?? null) ?: '-', array_keys($shipFields)),
                 array_map(fn ($v) => $v === null ? '-' : round((float) $v, 2), $row['values'])
             );
         }
 
         $merges = [];
-        $merges[] = 'A1:'.Coordinate::stringFromColumnIndex(max(1, $columnCount)).'1';
         foreach (array_keys($meta) as $mi) {
             $col = Coordinate::stringFromColumnIndex($mi + 1);
-            $merges[] = $col.'2:'.$col.'3';
+            $merges[] = $col.'1:'.$col.'3';
         }
-        $colIndex = count($meta) + 1;
+        if ($shipCount > 0) {
+            $merges[] = Coordinate::stringFromColumnIndex(count($meta) + 1).'1:'.Coordinate::stringFromColumnIndex(count($meta) + $shipCount).'2';
+        }
+        $scoreStart = count($meta) + $shipCount + 1;
+        if ($columnCount >= $scoreStart) {
+            $merges[] = Coordinate::stringFromColumnIndex($scoreStart).'1:'.Coordinate::stringFromColumnIndex($columnCount).'1';
+        }
+        $colIndex = $scoreStart;
         foreach ($columns as $cat) {
             $end = $colIndex + count($cat['subs']) - 1;
             $merges[] = Coordinate::stringFromColumnIndex($colIndex).'2:'.Coordinate::stringFromColumnIndex($end).'2';
@@ -116,8 +135,11 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
         }
 
         $rowCount = 3 + count($body);
+        $shipHeaderRange = $shipCount > 0
+            ? Coordinate::stringFromColumnIndex(count($meta) + 1).'1:'.Coordinate::stringFromColumnIndex(count($meta) + $shipCount).'3'
+            : null;
 
-        return new class($title, array_merge([$head1, $head2, $head3], $body), $merges, $columnCount, $rowCount) implements FromArray, ShouldAutoSize, WithEvents, WithTitle
+        return new class($title, array_merge([$head1, $head2, $head3], $body), $merges, $columnCount, $rowCount, $shipHeaderRange) implements FromArray, ShouldAutoSize, WithEvents, WithTitle
         {
             public function __construct(
                 protected string $title,
@@ -125,6 +147,7 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
                 protected array $merges,
                 protected int $columnCount,
                 protected int $rowCount,
+                protected ?string $shipHeaderRange,
             ) {}
 
             public function title(): string
@@ -160,6 +183,12 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
                             ],
                             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => 'FFD9E1F2']],
                         ]);
+
+                        // Blok header Data Kapal dibedakan warnanya (hijau lembut).
+                        if ($this->shipHeaderRange) {
+                            $sheet->getStyle($this->shipHeaderRange)->getFill()
+                                ->setFillType(Fill::FILL_SOLID)->getStartColor()->setArgb('FFE2EFDA');
+                        }
 
                         $sheet->getStyle('A1')->getFont()->setSize(12);
                     },

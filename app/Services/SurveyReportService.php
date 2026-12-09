@@ -20,7 +20,7 @@ use Illuminate\Support\Str;
 
 class SurveyReportService
 {
-    public const GENERATOR_VERSION = '2026-10-report-v37';
+    public const GENERATOR_VERSION = '2026-10-report-v39';
 
     public function __construct(protected SurveyService $surveyService) {}
 
@@ -653,6 +653,50 @@ class SurveyReportService
     }
 
     /**
+     * Kalimat pembuka tabel Overall CAP Rating Breakdown — token
+     * {nama_kapal}/{overall_cap}/{cap_kategori}/{cap_deskripsi}/
+     * {cap_kesimpulan} di-resolve oleh DOCX builder saat generate.
+     */
+    protected function capBreakdownIntroDefault(): string
+    {
+        return 'Tabel berikut menyajikan rincian Overall CAP Rating hasil survei kondisi kapal {nama_kapal}, '
+            .'yang diperoleh dari rata-rata penilaian pada komponen pemeriksaan utama.{cap_kesimpulan}';
+    }
+
+    /**
+     * Narasi pembuka grafik benchmark (verbatim master, token dinamis).
+     */
+    protected function benchmarkIntroDefault(): string
+    {
+        return 'Sebagai bahan pembanding, dilakukan analisis benchmarking terhadap database kapal {tipe_kapal} '
+            .'yang telah diinspeksi oleh PT. Biro Klasifikasi Indonesia sepanjang tahun 2025, dengan memetakan '
+            .'hubungan antara umur kapal dan overall CAP rating. Grafik berikut menunjukkan posisi {nama_kapal} '
+            .'(titik merah) dibandingkan dengan sebaran data kapal-kapal sejenis (titik biru), sebagai acuan '
+            .'untuk menilai kewajaran kondisi kapal relatif terhadap populasi kapal dengan rentang umur yang sama.';
+    }
+
+    /**
+     * Narasi penutup di bawah grafik benchmark (verbatim master).
+     */
+    protected function benchmarkClosingDefault(): string
+    {
+        return 'Grafik diatas menunjukan posisi {nama_kapal} terhadap data kapal pembanding yang telah '
+            .'diinspeksi oleh PT. Biro Klasifikasi Indonesia pada tahun 2025, dengan membandingan '
+            .'overall rating CAP dengan umur kapal.';
+    }
+
+    /**
+     * Narasi pembuka tabel ringkasan temuan (verbatim master).
+     */
+    protected function temuanIntroDefault(): string
+    {
+        return 'Tabel berikut menyajikan ringkasan hasil temuan inspeksi visual pada masing-masing item '
+            .'pemeriksaan sesuai kategori CAP beserta dokumentasi foto sebagai terhadap temuan utama. '
+            .'Uraian keterangan pada setiap item menggambarkan kondisi umum yang ditemukan di lapangan '
+            .'dan indikasi kerusakan.';
+    }
+
+    /**
      * Section ber-key tetap beserta konten defaultnya — dipakai saat
      * seed report baru maupun backfill report lama di getOrCreate().
      */
@@ -663,6 +707,10 @@ class SurveyReportService
             'bab1_intro' => $this->bab1IntroDefault(),
             'cap_standards' => $this->capStandardsDefault(),
             'memoranda' => 'N/A',
+            'cap_breakdown_intro' => $this->capBreakdownIntroDefault(),
+            'benchmark_intro' => $this->benchmarkIntroDefault(),
+            'benchmark_closing' => $this->benchmarkClosingDefault(),
+            'temuan_intro' => $this->temuanIntroDefault(),
         ];
     }
 

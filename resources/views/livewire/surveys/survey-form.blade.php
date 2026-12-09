@@ -738,17 +738,17 @@
                                 <x-text-input wire:model="shipCertificates.{{ $index }}.next_2_date" id="ship_cert_next2_{{ $index }}" type="date" class="mt-1 block w-full autosave-field" />
                                 <x-input-error :messages="$errors->get('shipCertificates.'.$index.'.next_2_date')" class="mt-2" />
                             </div>
-                            <div class="flex items-end gap-2">
-                                <div class="flex-1 min-w-0">
-                                    <x-input-label for="ship_cert_postpone_{{ $index }}" value="Postpone" />
-                                    <x-text-input wire:model="shipCertificates.{{ $index }}.postpone_date" id="ship_cert_postpone_{{ $index }}" type="date" class="mt-1 block w-full autosave-field" />
-                                    <x-input-error :messages="$errors->get('shipCertificates.'.$index.'.postpone_date')" class="mt-2" />
+                            <div>
+                                <x-input-label for="ship_cert_postpone_{{ $index }}" value="Postpone" />
+                                <div class="mt-1 flex items-center gap-2">
+                                    <x-text-input wire:model="shipCertificates.{{ $index }}.postpone_date" id="ship_cert_postpone_{{ $index }}" type="date" class="block w-full min-w-0 autosave-field" />
+                                    <x-loading-button type="button" wire:click="confirmRemoveShipCertificate({{ $index }})"
+                                        target="confirmRemoveShipCertificate({{ $index }})"
+                                        variant="icon-red" icon="delete"
+                                        wire:key="btn-remove-ship-cert-{{ $cert['row_key'] }}-{{ $index }}"
+                                        title="Hapus sertifikat" class="shrink-0" />
                                 </div>
-                                <x-loading-button type="button" wire:click="confirmRemoveShipCertificate({{ $index }})"
-                                    target="confirmRemoveShipCertificate({{ $index }})"
-                                    variant="icon-red" icon="delete"
-                                    wire:key="btn-remove-ship-cert-{{ $cert['row_key'] }}-{{ $index }}"
-                                    title="Hapus sertifikat" />
+                                <x-input-error :messages="$errors->get('shipCertificates.'.$index.'.postpone_date')" class="mt-2" />
                             </div>
                         </div>
                     @empty
@@ -767,7 +767,7 @@
         <!-- Overall CAP Score (live) + info template yang dipakai -->
         <x-survey-cap-rating :score="$this->calculateOverallAvg()">
             @if($templateUsage)
-                <dl class="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+                <dl class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-center gap-x-6 gap-y-2 text-xs">
                     <div class="flex items-center gap-1.5 min-w-0">
                         <dt class="shrink-0 font-medium text-gray-500 dark:text-gray-400">Template Form:</dt>
                         <dd class="font-semibold text-gray-800 dark:text-gray-200 truncate" title="{{ $templateUsage['form'] }}">{{ $templateUsage['form'] }}</dd>
@@ -781,21 +781,18 @@
                         <dd class="shrink-0 text-gray-400 dark:text-gray-500">— {{ $templateUsage['report']['source'] }}</dd>
                     </div>
                     @if($editMode)
-                        <div class="flex min-w-0 flex-1 flex-col gap-1 sm:min-w-72">
-                            <div class="flex flex-col gap-2 sm:flex-row">
-                                <dt class="shrink-0 self-center font-medium text-gray-500 dark:text-gray-400">Ganti Template:</dt>
-                                <dd class="min-w-0 flex-1">
-                                    <x-searchable-select wire:model="switchTemplateId" :options="$this->templateSwitchOptions" placeholder="Ganti ke template..." searchPlaceholder="Cari template..." />
-                                </dd>
-                                <dd class="flex flex-col sm:pt-1">
-                                    <x-loading-button wire:click="previewTemplateSwitch" target="previewTemplateSwitch" variant="secondary" size="md"
-                                        loadingText="Memeriksa..." wire:key="btn-preview-template-switch" title="Ganti template form survey ini"
-                                        class="w-full sm:flex-1 sm:w-auto">
-                                        Ganti
-                                    </x-loading-button>
-                                </dd>
-                            </div>
-                            <x-input-error :messages="$errors->get('switchTemplateId')" />
+                        <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0 md:col-span-2 xl:col-span-1">
+                            <dt class="shrink-0 font-medium text-gray-500 dark:text-gray-400">Ganti Template:</dt>
+                            <dd class="min-w-0 flex-1">
+                                <x-searchable-select wire:model="switchTemplateId" :options="$this->templateSwitchOptions" placeholder="Ganti ke template..." searchPlaceholder="Cari template..." />
+                            </dd>
+                            <dd class="shrink-0 self-stretch flex pt-1">
+                                <x-loading-button wire:click="previewTemplateSwitch" target="previewTemplateSwitch" variant="secondary" size="sm"
+                                    loadingText="Memeriksa..." wire:key="btn-preview-template-switch" title="Ganti template form survey ini" class="h-full">
+                                    Ganti
+                                </x-loading-button>
+                            </dd>
+                            <x-input-error :messages="$errors->get('switchTemplateId')" class="w-full" />
                         </div>
                     @endif
                 </dl>

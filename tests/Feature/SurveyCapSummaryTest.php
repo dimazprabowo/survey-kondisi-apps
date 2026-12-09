@@ -229,10 +229,54 @@ class SurveyCapSummaryTest extends TestCase
         $this->assertSame(['CAP BARGE', 'CAP TUG BOAT'], [$sheets[0]->title(), $sheets[1]->title()]);
 
         $data = $sheets[0]->array();
-        $this->assertSame('CAP Item Pemeriksaan', $data[0][0]);
-        $this->assertSame('Nama Kapal', $data[1][1]);
-        $this->assertSame('1. Hull', $data[2][5]);
-        $this->assertSame('Total', $data[2][7]);
+        // Baris 1: meta (merge 1:3) + "Data Kapal" + judul hanya di atas kolom skor.
+        $this->assertSame('No', $data[0][0]);
+        $this->assertSame('Nama Kapal', $data[0][1]);
+        $this->assertSame('Data Kapal', $data[0][5]);
+        $this->assertSame('CAP Item Pemeriksaan', $data[0][29]);
+        // Baris 2: label kategori di atas kolom skor; baris 3: field kapal + sub.
+        $this->assertSame('I. HULL & CONSTRUCTION', $data[1][29]);
+        $this->assertSame('Tahun Pembuatan', $data[2][5]);
+        $this->assertSame('1. Hull', $data[2][29]);
+        $this->assertSame('Total', $data[2][31]);
         $this->assertSame('BG Beta', $data[3][1]);
+    }
+
+    public function test_export_excel_memuat_data_kapal_dari_snapshot(): void
+    {
+        $tug = $this->makeTemplate('Tug Boat', 'TPL-TB');
+        $this->shipA->update(['imo_number' => '9876543', 'year_built' => 2005, 'gross_tonnage' => '1234.5']);
+        $this->makeSurvey($tug, $this->shipA, '2026-01-01');
+
+        $sheets = (new SurveysCapSummaryExport)->sheets();
+        $data = $sheets[0]->array(); // CAP TUG BOAT (satu-satunya sheet)
+
+        // Baris data: 5 meta + 24 field kapal + skor.
+        $row = $data[3];
+        $this->assertSame('TB Alpha', $row[1]);
+        $this->assertSame(2005, $row[5]);   // Tahun Pembuatan
+        $this->assertSame('9876543', $row[6]); // Nomor IMO
+        $this->assertSame('1234.5', $row[8]);  // Gross Tonnage
+    }
+
+    public function test_cap_summary_rows_memuat_ship_attrs_dari_snapshot(): void
+    {
+        $template = $this->makeTemplate('Barge', 'TPL-BG');
+
+        Survey::create([
+            'ship_id' => null,
+            'survey_number' => 'SVY-SNAP-1',
+            'survey_template_id' => $template->id,
+            'survey_date' => '2026-01-01',
+            'status' => 'draft',
+            'structure' => (new SurveyService)->buildStructureSnapshot($template->id),
+            'ship_snapshot' => ['attributes' => ['name' => 'TB Snap', 'ship_type' => 'Barge', 'imo_number' => '1112223', 'flag' => 'ID']],
+        ]);
+
+        $groups = (new SurveyService)->capSummaryGroups(Survey::with('ship', 'template')->get());
+        $row = $groups['Barge']['rows'][0];
+
+        $this->assertSame('1112223', $row['ship_attrs']['imo_number']);
+        $this->assertSame('ID', $row['ship_attrs']['flag']);
     }
 }

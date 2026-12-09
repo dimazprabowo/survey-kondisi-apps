@@ -142,4 +142,15 @@ class SurveyManagementTest extends TestCase
             $paginator->pluck('survey_number')->all()
         );
     }
+
+    public function test_export_pdf_mengunduh_flat_list(): void
+    {
+        // Regresi: eager-load ship tidak boleh select kolom yang tidak ada
+        // di tabel ships (mis. 'code' — kolom itu milik survey_templates).
+        $this->makeSurvey('SVY-0001', $this->shipAlpha, '2026-01-01');
+
+        Livewire::test(SurveyManagement::class)
+            ->call('exportPdf')
+            ->assertFileDownloaded();
+    }
 }
