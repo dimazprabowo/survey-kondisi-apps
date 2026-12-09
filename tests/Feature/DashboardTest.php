@@ -126,7 +126,7 @@ class DashboardTest extends TestCase
 
         $data = app(DashboardService::class)->surveyAnalytics(2026);
         $this->assertSame(3.0, $data['averageScore']);
-        $this->assertSame([2, 0, 0, 1], array_column($data['ratings'], 'count'));
+        $this->assertSame([1, 0, 0, 2], array_column($data['ratings'], 'count'));
     }
 
     public function test_folder_analytics_groups_per_folder_with_completion_and_rating(): void
@@ -164,20 +164,20 @@ class DashboardTest extends TestCase
         $this->assertSame(1, $a['completed']);
         $this->assertSame(50.0, $a['completionRate']);
         $this->assertSame(4.0, $a['avgScore']);
-        $this->assertSame('CAP 1', $a['ratingLabel']);
+        $this->assertSame('CAP 4', $a['ratingLabel']);
         $this->assertStringContainsString('folder=', $a['url']);
         // Aktivitas terakhir = MAX survey_date (survey terhapus tidak ikut)
         $this->assertSame('01 Feb 2026', $a['latestAt']);
 
         $b = $byName['Armada B'];
         $this->assertSame(1.0, $b['avgScore']);
-        $this->assertSame('CAP 4', $b['ratingLabel']);
+        $this->assertSame('CAP 1', $b['ratingLabel']);
 
         $root = $byName['Tanpa Folder'];
         $this->assertSame(2, $root['total']);
         $this->assertSame(1, $root['completed']);
         $this->assertSame(4.0, $root['avgScore']);
-        $this->assertSame('CAP 1', $root['ratingLabel']);
+        $this->assertSame('CAP 4', $root['ratingLabel']);
         $this->assertSame(route('surveys.index'), $root['url']);
         // Rincian per status hanya memuat status dengan hitungan > 0
         $statusMap = collect($byName['Armada A']['statuses'])->keyBy('label');
@@ -201,7 +201,7 @@ class DashboardTest extends TestCase
         $this->assertNull($data[0]['ratingLabel']);
         $this->assertSame('Kapal Uji', $data[1]['ship']);
         $this->assertSame('Dock 1', $data[1]['folder']);
-        $this->assertSame('CAP 1', $data[1]['ratingLabel']);
+        $this->assertSame('CAP 4', $data[1]['ratingLabel']);
         $this->assertStringContainsString('surveys/', $data[0]['url']);
     }
 

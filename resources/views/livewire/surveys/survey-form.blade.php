@@ -780,6 +780,24 @@
                         <dd class="font-semibold text-gray-800 dark:text-gray-200 truncate" title="{{ $templateUsage['report']['name'] }}">{{ $templateUsage['report']['name'] }}</dd>
                         <dd class="shrink-0 text-gray-400 dark:text-gray-500">— {{ $templateUsage['report']['source'] }}</dd>
                     </div>
+                    @if($editMode)
+                        <div class="flex min-w-0 flex-1 flex-col gap-1 sm:min-w-72">
+                            <div class="flex flex-col gap-2 sm:flex-row">
+                                <dt class="shrink-0 self-center font-medium text-gray-500 dark:text-gray-400">Ganti Template:</dt>
+                                <dd class="min-w-0 flex-1">
+                                    <x-searchable-select wire:model="switchTemplateId" :options="$this->templateSwitchOptions" placeholder="Ganti ke template..." searchPlaceholder="Cari template..." />
+                                </dd>
+                                <dd class="flex flex-col sm:pt-1">
+                                    <x-loading-button wire:click="previewTemplateSwitch" target="previewTemplateSwitch" variant="secondary" size="md"
+                                        loadingText="Memeriksa..." wire:key="btn-preview-template-switch" title="Ganti template form survey ini"
+                                        class="w-full sm:flex-1 sm:w-auto">
+                                        Ganti
+                                    </x-loading-button>
+                                </dd>
+                            </div>
+                            <x-input-error :messages="$errors->get('switchTemplateId')" />
+                        </div>
+                    @endif
                 </dl>
             @endif
         </x-survey-cap-rating>
@@ -1513,6 +1531,94 @@
                 <x-loading-button wire:click="applyStructureSnapshot" target="applyStructureSnapshot" variant="{{ $dataLoss ? 'danger' : 'warning' }}" size="lg"
                     loadingText="Menerapkan..." class="w-full sm:w-auto" wire:key="btn-apply-structure-snapshot">
                     Terapkan Snapshot Terbaru
+                </x-loading-button>
+            </div>
+        </div>
+    </x-modal>
+
+    <!-- Modal konfirmasi ganti template form — match by path, nilai item yang sama dipertahankan -->
+    <x-modal name="survey-template-switch-modal" maxWidth="xl" focusable>
+        @php
+            $sw = $switchPreview ?? ['from_template' => '', 'to_template' => '', 'matched' => 0, 'added' => [], 'removed' => [], 'responses_lost' => 0, 'notes_lost' => 0, 'sections_lost' => 0, 'docs_lost' => 0];
+            $swDataLoss = ($sw['responses_lost'] ?? 0) > 0 || ($sw['notes_lost'] ?? 0) > 0
+                || ($sw['sections_lost'] ?? 0) > 0 || ($sw['docs_lost'] ?? 0) > 0;
+        @endphp
+        <div class="px-4 py-4 sm:p-6">
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-white border-b border-gray-200 dark:border-gray-700 pb-2 mb-4">
+                Ganti Template Form?
+            </h3>
+
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+                Struktur survey ini akan diganti dari template
+                <span class="font-semibold">{{ $sw['from_template'] }}</span>
+                menjadi
+                <span class="font-semibold">{{ $sw['to_template'] }}</span>.
+                Item dengan posisi dan nama yang sama (kategori › sub kategori › grup › item)
+                akan mempertahankan nilai yang sudah diisi.
+            </p>
+
+            <div class="mt-4 space-y-3">
+                @if(($sw['matched'] ?? 0) > 0)
+                    <div class="rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 px-3 py-2">
+                        <p class="text-sm font-semibold text-green-800 dark:text-green-200">
+                            {{ $sw['matched'] }} item cocok — nilai yang sudah diisi dipertahankan
+                        </p>
+                    </div>
+                @endif
+
+                @if(count($sw['added']) > 0)
+                    <div class="rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 px-3 py-2">
+                        <p class="text-sm font-semibold text-blue-800 dark:text-blue-200">
+                            {{ count($sw['added']) }} item baru dari template tujuan (belum terisi)
+                        </p>
+                        <p class="mt-1 text-xs text-blue-700 dark:text-blue-300">
+                            {{ implode(', ', array_slice($sw['added'], 0, 10)) }}{{ count($sw['added']) > 10 ? ', …' : '' }}
+                        </p>
+                    </div>
+                @endif
+
+                @if(count($sw['removed']) > 0)
+                    <div class="rounded-lg {{ $swDataLoss ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800' : 'bg-gray-50 dark:bg-gray-700/40 border-gray-200 dark:border-gray-600' }} border px-3 py-2">
+                        <p class="text-sm font-semibold {{ $swDataLoss ? 'text-red-800 dark:text-red-200' : 'text-gray-800 dark:text-gray-200' }}">
+                            {{ count($sw['removed']) }} item tidak cocok dan akan dihapus
+                        </p>
+                        <p class="mt-1 text-xs {{ $swDataLoss ? 'text-red-700 dark:text-red-300' : 'text-gray-600 dark:text-gray-400' }}">
+                            {{ implode(', ', array_slice($sw['removed'], 0, 10)) }}{{ count($sw['removed']) > 10 ? ', …' : '' }}
+                        </p>
+                    </div>
+                @endif
+
+                @if($swDataLoss)
+                    <div class="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-300 dark:border-red-700 px-3 py-2">
+                        <p class="text-sm font-bold text-red-800 dark:text-red-200">Data yang akan hilang permanen:</p>
+                        <ul class="mt-1 list-disc list-inside text-sm text-red-700 dark:text-red-300">
+                            @if(($sw['responses_lost'] ?? 0) > 0)
+                                <li>{{ $sw['responses_lost'] }} jawaban terisi pada item yang tidak cocok</li>
+                            @endif
+                            @if(($sw['notes_lost'] ?? 0) > 0)
+                                <li>{{ $sw['notes_lost'] }} catatan grup pada grup yang tidak cocok</li>
+                            @endif
+                            @if(($sw['sections_lost'] ?? 0) > 0)
+                                <li>{{ $sw['sections_lost'] }} narasi temuan/saran pada kategori yang tidak cocok</li>
+                            @endif
+                            @if(($sw['docs_lost'] ?? 0) > 0)
+                                <li>{{ $sw['docs_lost'] }} dokumentasi foto pada kategori yang tidak cocok</li>
+                            @endif
+                        </ul>
+                    </div>
+                @endif
+
+                <p class="text-xs text-gray-500 dark:text-gray-400">
+                    Semua perubahan pada form yang belum disimpan akan hilang. Skor CAP dihitung ulang
+                    dan file DOCX yang sudah digenerate akan ditandai basi.
+                </p>
+            </div>
+
+            <div class="mt-6 flex flex-col sm:flex-row sm:justify-end gap-3">
+                <x-cancel-button wire:click="closeTemplateSwitchModal" target="closeTemplateSwitchModal" class="w-full sm:w-auto" />
+                <x-loading-button wire:click="confirmTemplateSwitch" target="confirmTemplateSwitch" variant="{{ $swDataLoss ? 'danger' : 'warning' }}" size="lg"
+                    loadingText="Mengganti..." class="w-full sm:w-auto" wire:key="btn-confirm-template-switch">
+                    Ganti Template
                 </x-loading-button>
             </div>
         </div>

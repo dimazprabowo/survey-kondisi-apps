@@ -280,12 +280,7 @@ class SurveyService
         $responsesLost = $removedIds->isEmpty() ? 0 : SurveyResponse::where('survey_id', $survey->id)
             ->whereIn('survey_item_id', $removedIds)
             ->get()
-            ->filter(fn ($r) => $r->avg_score !== null
-                || $r->qty !== null
-                || $r->date_issued !== null
-                || $r->date_expired !== null
-                || filled($r->specification)
-                || collect($r->scores ?? [])->contains(fn ($v) => $v !== null && $v !== ''))
+            ->filter(fn ($r) => $this->surveyResponseHasData($r))
             ->count();
 
         $notesLost = $removedGroupIds->isEmpty() ? 0 : SurveyGroupNote::where('survey_id', $survey->id)
@@ -351,6 +346,308 @@ class SurveyService
                 app(SurveyReportService::class)->markGeneratedFileOutdated($report);
                 $report->save();
             }
+        });
+    }
+
+    /**
+     * Preview ganti template form. Item dicocokkan by PATH
+     * (kategori › sub › grup › item, bukan id — id item antar-template
+     * berbeda) sehingga jawaban item yang sama dipertahankan.
+     * Null bila snapshot survey atau struktur template tujuan tidak ada.
+     */
+    public function previewTemplateSwitch(Survey $survey, int $newTemplateId): ?array
+    {
+        $old = $survey->structure;
+        $fresh = $this->buildStructureSnapshot($newTemplateId);
+
+        if (! $old || ! $fresh) {
+            return null;
+        }
+
+        $oldItems = $this->structureItemsByPath($old);
+        $newItems = $this->structureItemsByPath($fresh);
+
+        $matched = $newItems->keys()->intersect($oldItems->keys());
+        $added = $newItems->keys()->diff($oldItems->keys());
+        $removed = $oldItems->keys()->diff($newItems->keys());
+
+        $removedItemIds = $removed->map(fn ($p) => $oldItems->get($p)['id']);
+        $oldGroups = $this->structureGroupsByPath($old);
+        $removedGroupIds = $oldGroups->keys()
+            ->diff($this->structureGroupsByPath($fresh)->keys())
+            ->map(fn ($p) => $oldGroups->get($p)['id']);
+
+        $responsesLost = $removedItemIds->isEmpty() ? 0 : SurveyResponse::where('survey_id', $survey->id)
+            ->whereIn('survey_item_id', $removedItemIds)
+            ->get()
+            ->filter(fn ($r) => $this->surveyResponseHasData($r))
+            ->count();
+
+        $notesLost = $removedGroupIds->isEmpty() ? 0 : SurveyGroupNote::where('survey_id', $survey->id)
+            ->whereIn('survey_item_group_id', $removedGroupIds)
+            ->count();
+
+        // Section report (finding_/saran_{catId}) & dokumentasi foto ter-keyed
+        // by id kategori — di-remap by label; yang tak cocok ikut hilang.
+        $catIdRemap = $this->templateSwitchCategoryIdMap($old, $fresh);
+        $report = $survey->report;
+        $sectionsLost = $report
+            ? $report->sections->filter(fn ($s) => ($cid = $this->sectionCategoryId($s->key)) !== null
+                && ! isset($catIdRemap[$cid]))->count()
+            : 0;
+        $docsLost = $report
+            ? $report->documentations->filter(fn ($d) => ! isset($catIdRemap[$d->survey_category_id]))->count()
+            : 0;
+
+        return [
+            'template_id' => $newTemplateId,
+            'from_template' => $old['template_name'] ?? $survey->template?->name,
+            'to_template' => $fresh['template_name'] ?? null,
+            'matched' => $matched->count(),
+            'added' => $added->map(fn ($p) => $newItems->get($p)['name'] ?? '')->values()->all(),
+            'removed' => $removed->map(fn ($p) => $oldItems->get($p)['name'] ?? '')->values()->all(),
+            'responses_lost' => $responsesLost,
+            'notes_lost' => $notesLost,
+            'sections_lost' => $sectionsLost,
+            'docs_lost' => $docsLost,
+        ];
+    }
+
+    /**
+     * Ganti template form survey: struktur diambil dari template tujuan,
+     * jawaban/catatan/section/dokumentasi yang path-nya cocok di-remap ke
+     * id node baru, yang tak cocok dihapus. Satu transaksi; skor CAP
+     * dihitung ulang dan DOCX hasil generate ditandai basi.
+     */
+    public function switchTemplate(Survey $survey, int $newTemplateId): void
+    {
+        DB::transaction(function () use ($survey, $newTemplateId) {
+            $fresh = $this->buildStructureSnapshot($newTemplateId);
+
+            if (! $fresh) {
+                throw new \RuntimeException('Struktur template tidak tersedia.');
+            }
+
+            $old = $survey->structure ?? [];
+            $oldItems = $this->structureItemsByPath($old);
+            $newItems = $this->structureItemsByPath($fresh);
+
+            // Map id item baru => id item lama (yang path-nya cocok).
+            $itemIdRemap = $newItems->keys()
+                ->intersect($oldItems->keys())
+                ->mapWithKeys(fn ($p) => [$newItems->get($p)['id'] => $oldItems->get($p)['id']]);
+
+            // Response dibangun ulang: matched menyalin data lama ke id baru,
+            // item baru dapat baris kosong, sisanya terhapus.
+            $existing = DB::table('survey_responses')
+                ->where('survey_id', $survey->id)->get()->keyBy('survey_item_id');
+            $rows = $newItems->map(function ($item) use ($survey, $existing, $itemIdRemap) {
+                $src = isset($itemIdRemap[$item['id']]) ? $existing->get($itemIdRemap[$item['id']]) : null;
+
+                return [
+                    'survey_id' => $survey->id,
+                    'survey_item_id' => $item['id'],
+                    'scores' => $src?->scores,
+                    'avg_score' => $src?->avg_score,
+                    'date_issued' => $src?->date_issued,
+                    'date_expired' => $src?->date_expired,
+                    'qty' => $src?->qty,
+                    'specification' => $src?->specification,
+                ];
+            })->values();
+
+            DB::table('survey_responses')->where('survey_id', $survey->id)->delete();
+            foreach ($rows->chunk(500) as $chunk) {
+                DB::table('survey_responses')->insert($chunk->all());
+            }
+
+            // Catatan grup di-remap by path kategori › sub › grup.
+            $oldGroups = $this->structureGroupsByPath($old);
+            $newGroups = $this->structureGroupsByPath($fresh);
+            $groupIdRemap = $newGroups->keys()
+                ->intersect($oldGroups->keys())
+                ->mapWithKeys(fn ($p) => [$newGroups->get($p)['id'] => $oldGroups->get($p)['id']])
+                ->flip(); // id grup lama => id grup baru
+
+            $noteRows = DB::table('survey_group_notes')
+                ->where('survey_id', $survey->id)->get()
+                ->filter(fn ($n) => isset($groupIdRemap[$n->survey_item_group_id]))
+                ->map(fn ($n) => [
+                    'survey_id' => $survey->id,
+                    'survey_item_group_id' => $groupIdRemap[$n->survey_item_group_id],
+                    'note' => $n->note,
+                    'order_num' => $n->order_num,
+                    'created_at' => $n->created_at,
+                    'updated_at' => $n->updated_at,
+                ])->values();
+
+            DB::table('survey_group_notes')->where('survey_id', $survey->id)->delete();
+            foreach ($noteRows->chunk(500) as $chunk) {
+                DB::table('survey_group_notes')->insert($chunk->all());
+            }
+
+            $this->remapReportArtifacts($survey, $this->templateSwitchCategoryIdMap($old, $fresh));
+
+            $survey->survey_template_id = $newTemplateId;
+            $survey->structure = $fresh;
+            $survey->save();
+
+            $this->recalculateOverall($survey->id);
+
+            $report = $survey->report;
+            if ($report) {
+                app(SurveyReportService::class)->markGeneratedFileOutdated($report);
+                $report->save();
+            }
+        });
+    }
+
+    /**
+     * Remap artefak laporan yang ter-keyed by id kategori snapshot:
+     * section finding_/saran_ dan dokumentasi foto — cocokkan by label
+     * kategori; yang tak cocok dihapus (file dokumentasi ikut dibersihkan).
+     */
+    protected function remapReportArtifacts(Survey $survey, array $catIdRemap): void
+    {
+        $report = $survey->report;
+
+        if (! $report) {
+            return;
+        }
+
+        // Section finding_/saran_: dua fase rename (temp lalu final) agar
+        // tidak melanggar unique key saat terjadi swap antar id kategori.
+        $sections = DB::table('survey_report_sections')
+            ->where('survey_report_id', $report->id)->get();
+        $kept = [];
+        foreach ($sections as $s) {
+            $catId = $this->sectionCategoryId($s->key);
+            if ($catId === null || ! isset($catIdRemap[$catId])) {
+                continue;
+            }
+            $newKey = explode('_', $s->key, 2)[0].'_'.$catIdRemap[$catId];
+            // Klaim pertama menang bila dua kategori lama punya label sama.
+            if (! in_array($newKey, $kept, true)) {
+                $kept[$s->id] = $newKey;
+            }
+        }
+        DB::table('survey_report_sections')->where('survey_report_id', $report->id)
+            ->where(fn ($q) => $q->where('key', 'like', 'finding_%')->orWhere('key', 'like', 'saran_%'))
+            ->whereNotIn('id', array_keys($kept))->delete();
+        foreach ($kept as $id => $newKey) {
+            DB::table('survey_report_sections')->where('id', $id)
+                ->update(['key' => '__tmp_'.$id, 'updated_at' => now()]);
+        }
+        foreach ($kept as $id => $newKey) {
+            DB::table('survey_report_sections')->where('id', $id)
+                ->update(['key' => $newKey, 'updated_at' => now()]);
+        }
+
+        // Dokumentasi foto: id kategori di-remap; yatim dihapus + filenya.
+        $docs = $report->documentations()->get();
+        $claimed = [];
+        foreach ($docs as $doc) {
+            $newCatId = $catIdRemap[$doc->survey_category_id] ?? null;
+            if ($newCatId === null || isset($claimed[$newCatId])) {
+                app(FileStorageService::class)->delete($doc->file_path);
+                $doc->delete();
+
+                continue;
+            }
+            $claimed[$newCatId] = true;
+            DB::table('survey_report_documentations')->where('id', $doc->id)
+                ->update(['survey_category_id' => 9_000_000_000 + $doc->id]);
+        }
+        foreach ($docs as $doc) {
+            if (! $doc->exists) {
+                continue;
+            }
+            DB::table('survey_report_documentations')->where('id', $doc->id)
+                ->update(['survey_category_id' => $catIdRemap[$doc->getOriginal('survey_category_id')]]);
+        }
+    }
+
+    /**
+     * Map id kategori lama => baru berdasar label yang sama (normalized).
+     */
+    protected function templateSwitchCategoryIdMap(array $old, array $new): array
+    {
+        $newByLabel = collect($new['categories'] ?? [])
+            ->mapWithKeys(fn ($c) => [$this->normalizeNodeName($c['label'] ?? '') => $c['id']]);
+
+        $map = [];
+        foreach ($old['categories'] ?? [] as $c) {
+            $label = $this->normalizeNodeName($c['label'] ?? '');
+            if (isset($newByLabel[$label])) {
+                $map[$c['id']] = $newByLabel[$label];
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Id kategori dari key section dinamis finding_{id} / saran_{id}.
+     */
+    protected function sectionCategoryId(string $key): ?int
+    {
+        return preg_match('/^(?:finding|saran)_(\d+)$/', $key, $m) ? (int) $m[1] : null;
+    }
+
+    /**
+     * Baris respon dianggap berisi data (bukan placeholder kosong) bila
+     * salah satu field jawaban terisi.
+     */
+    protected function surveyResponseHasData(SurveyResponse $r): bool
+    {
+        return $r->avg_score !== null
+            || $r->qty !== null
+            || $r->date_issued !== null
+            || $r->date_expired !== null
+            || filled($r->specification)
+            || collect($r->scores ?? [])->contains(fn ($v) => $v !== null && $v !== '');
+    }
+
+    /**
+     * Normalisasi nama node struktur untuk perbandingan antar template.
+     */
+    protected function normalizeNodeName(?string $name): string
+    {
+        return mb_strtolower(trim((string) $name));
+    }
+
+    /**
+     * Kumpulkan item snapshot sebagai map path => atribut — dipakai untuk
+     * merge ganti template (id item antar-template tidak bisa dicocokkan).
+     */
+    protected function structureItemsByPath(array $structure): Collection
+    {
+        return collect($structure['categories'] ?? [])->flatMap(function ($cat) {
+            return collect($cat['subCategories'] ?? [])->flatMap(function ($sc) use ($cat) {
+                return collect($sc['itemGroups'] ?? [])->flatMap(function ($ig) use ($cat, $sc) {
+                    return collect($ig['items'] ?? [])->mapWithKeys(fn ($item) => [
+                        implode('›', array_map(fn ($v) => $this->normalizeNodeName($v), [
+                            $cat['label'] ?? '', $sc['name'] ?? '', $ig['name'] ?? '', $item['name'] ?? '',
+                        ])) => $item,
+                    ]);
+                });
+            });
+        });
+    }
+
+    /**
+     * Kumpulkan grup item snapshot sebagai map path => atribut.
+     */
+    protected function structureGroupsByPath(array $structure): Collection
+    {
+        return collect($structure['categories'] ?? [])->flatMap(function ($cat) {
+            return collect($cat['subCategories'] ?? [])->flatMap(function ($sc) use ($cat) {
+                return collect($sc['itemGroups'] ?? [])->mapWithKeys(fn ($ig) => [
+                    implode('›', array_map(fn ($v) => $this->normalizeNodeName($v), [
+                        $cat['label'] ?? '', $sc['name'] ?? '', $ig['name'] ?? '',
+                    ])) => $ig,
+                ]);
+            });
         });
     }
 

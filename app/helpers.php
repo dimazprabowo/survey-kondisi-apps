@@ -279,7 +279,7 @@ if (! function_exists('survey_score_badge_class')) {
      */
     function survey_score_badge_class(?float $score): string
     {
-        return (CapRating::fromScore($score) ?? CapRating::Cap4)->badgeClass();
+        return (CapRating::fromScore($score) ?? CapRating::Cap1)->badgeClass();
     }
 }
 

@@ -128,7 +128,7 @@
                     {{-- Donut: Distribusi Grade CAP --}}
                     <div class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 sm:p-6 shadow-sm">
                         <h3 class="text-base font-semibold text-gray-900 dark:text-white">Distribusi Grade CAP</h3>
-                        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ number_format($analytics['rated']) }} survey selesai berskor. CAP 1 adalah grade terbaik.</p>
+                        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ number_format($analytics['rated']) }} survey selesai berskor. CAP 4 adalah grade terbaik.</p>
                         @if($analytics['rated'] > 0)
                             <div class="mt-6 flex flex-col items-center">
                                 <svg viewBox="0 0 180 180" class="w-44 h-44" role="img" aria-label="Donut distribusi grade CAP">

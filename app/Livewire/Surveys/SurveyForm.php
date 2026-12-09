@@ -93,6 +93,12 @@ class SurveyForm extends Component
      */
     public ?array $structureDiff = null;
 
+    // Template tujuan untuk ganti template form + preview hasil match
+    // by path (diisi saat modal konfirmasi dibuka).
+    public $switchTemplateId = null;
+
+    public ?array $switchPreview = null;
+
     // Dynamic responses: [item_id => ['scores' => [label => value], 'qty' => '', 'specification' => '', 'date_issued' => '', 'date_expired' => '']]
     public $responses = [];
 
@@ -431,6 +437,19 @@ class SurveyForm extends Component
 
         // Working copy ikut snapshot baru; draft & editan lokal yang belum
         // disimpan sudah ditimpa oleh operasi ini.
+        $this->afterStructureApplied($survey);
+        $this->structureDiff = null;
+        $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+        $this->notifySuccess('Struktur survey diperbarui dari snapshot template terbaru.');
+    }
+
+    /**
+     * Reset state form setelah struktur survey diganti di DB (apply
+     * snapshot terbaru ATAU ganti template) — working copy, draft,
+     * tab aktif, dan baseline kolaborasi mengikuti struktur baru.
+     */
+    protected function afterStructureApplied(Survey $survey): void
+    {
         $this->survey = $survey->refresh();
         $this->structureTree = $this->survey->structure ?? ['categories' => []];
         $this->structureIndexCache = null;
@@ -440,15 +459,124 @@ class SurveyForm extends Component
         $this->clearDraft();
         $this->hasDraft = false;
         $this->resetCollabBaseline();
-        $this->structureDiff = null;
-        $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
-        $this->notifySuccess('Struktur survey diperbarui dari snapshot template terbaru.');
     }
 
     public function closeStructureSnapshotModal(): void
     {
         $this->structureDiff = null;
         $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
+    }
+
+    /**
+     * Opsi template aktif untuk dropdown ganti template form di step 3.
+     */
+    public function getTemplateSwitchOptionsProperty(): array
+    {
+        return SurveyTemplate::active()->orderBy('name')->get()
+            ->map(fn ($t) => ['value' => (string) $t->id, 'label' => $t->name])
+            ->all();
+    }
+
+    /**
+     * Hitung preview ganti template (match by path) lalu buka modal
+     * konfirmasi. Memilih template yang sama = alur "perbarui snapshot"
+     * yang sudah ada (modal diff struktur).
+     */
+    public function previewTemplateSwitch(): void
+    {
+        if (! $this->editMode) {
+            return;
+        }
+
+        try {
+            $survey = Survey::findOrFail($this->surveyId);
+            $this->authorize('update', $survey);
+            $this->validate(
+                ['switchTemplateId' => ['required', 'integer', 'exists:survey_templates,id']],
+                [],
+                ['switchTemplateId' => 'template tujuan']
+            );
+        } catch (AuthorizationException $e) {
+            $this->notifyError('Anda tidak memiliki izin untuk mengubah survey ini.');
+
+            return;
+        } catch (ValidationException $e) {
+            $this->notifyValidationError($e);
+
+            return;
+        }
+
+        $newTemplateId = (int) $this->switchTemplateId;
+
+        // Template sama → alur perbarui snapshot struktur yang sudah ada.
+        if ($newTemplateId === (int) $survey->survey_template_id) {
+            $this->openStructureSnapshotModal();
+
+            return;
+        }
+
+        if (! SurveyTemplate::active()->whereKey($newTemplateId)->exists()) {
+            $this->notifyError('Template tujuan tidak aktif — pilih template lain.');
+
+            return;
+        }
+
+        $preview = app(SurveyService::class)->previewTemplateSwitch($survey, $newTemplateId);
+
+        if (! $preview) {
+            $this->notifyInfo('Struktur template tujuan tidak tersedia — template tidak dapat diganti.');
+
+            return;
+        }
+
+        $this->switchPreview = $preview;
+        $this->dispatch('open-modal', 'survey-template-switch-modal');
+    }
+
+    /**
+     * Terapkan ganti template setelah konfirmasi modal: struktur baru,
+     * nilai item yang path-nya sama dipertahankan (merge by path).
+     */
+    public function confirmTemplateSwitch(SurveyService $service): void
+    {
+        if (! $this->editMode) {
+            return;
+        }
+
+        try {
+            $survey = Survey::findOrFail($this->surveyId);
+            $this->authorize('update', $survey);
+        } catch (AuthorizationException $e) {
+            $this->dispatch('close-modal', 'survey-template-switch-modal');
+            $this->notifyError('Anda tidak memiliki izin untuk mengubah survey ini.');
+
+            return;
+        }
+
+        $newTemplateId = (int) ($this->switchPreview['template_id'] ?? $this->switchTemplateId);
+
+        try {
+            $service->switchTemplate($survey, $newTemplateId);
+        } catch (\RuntimeException $e) {
+            $this->dispatch('close-modal', 'survey-template-switch-modal');
+            $this->notifyError('Struktur template tujuan tidak tersedia — template gagal diganti.');
+
+            return;
+        }
+
+        // Ikutkan FK agar persist selanjutnya tidak menulis balik id lama.
+        $this->survey_template_id = $newTemplateId;
+        $this->afterStructureApplied($survey);
+        $this->switchPreview = null;
+        $this->switchTemplateId = null;
+        $this->dispatch('close-modal', 'survey-template-switch-modal');
+        $this->notifySuccess('Template form diganti — nilai item yang sama dipertahankan.');
+    }
+
+    public function closeTemplateSwitchModal(): void
+    {
+        $this->switchPreview = null;
+        $this->dispatch('close-modal', 'survey-template-switch-modal');
     }
 
     /**
