@@ -8,11 +8,15 @@
         collaborators: [],
         focusMap: {},
         focusCatMap: {},
+        focusStepMap: {},
         // Sinkron per-field: pendingRemote = batch perubahan kolaborator
-        // yang menunggu diterapkan; pendingSince = awal ketikan lokal yang
-        // belum tersinkron (batas tunggu maksimum saat mengetik terus);
-        // liveSyncBy/Text = indikator transien di action bar.
+        // yang menunggu diterapkan; deferredRemote = perubahan untuk field
+        // yang sedang difokus user (ditunda sampai blur agar ketikan lokal
+        // tidak tertimpa, tapi TIDAK hilang permanen); pendingSince = awal
+        // ketikan lokal yang belum tersinkron (batas tunggu maksimum saat
+        // mengetik terus); liveSyncBy/Text = indikator transien di action bar.
         pendingRemote: {},
+        deferredRemote: {},
         pendingRemoteTimer: null,
         pendingSince: null,
         liveSyncBy: null,
@@ -33,6 +37,9 @@
             this.$wire.$watch('location', () => this.onFieldChange());
             this.$wire.$watch('notes', () => this.onFieldChange());
             this.$wire.$watch('status', () => this.onFieldChange('status'));
+            // Select kustom (entangled, tanpa DOM event) — nested watch agar
+            // perubahannya tetap memicu autosave + sinkron kolaborator.
+            this.$wire.$watch('shipData.class_status', () => this.onFieldChange());
             // Nested arrays (responses/groupNotes) are covered by delegated
             // input/change listeners on the root — root-level $watch cannot
             // detect deferred nested mutations.
@@ -73,17 +80,27 @@
                     this.collaborators = this.collaborators.filter((c) => c.id !== member.id);
                     delete this.focusMap[member.id];
                     delete this.focusCatMap[member.id];
+                    delete this.focusStepMap[member.id];
                 })
                 .error((e) => console.warn('[collab] gagal join presence channel', e))
                 .listen('SurveySectionFocus', (e) => {
                     if (e.user_id === this.myId) return;
                     this.focusMap[e.user_id] = e.sub_category_id;
                     this.focusCatMap[e.user_id] = e.category_id;
+                    this.focusStepMap[e.user_id] = e.step;
                 })
                 .listen('SurveyContentUpdated', (e) => {
                     if (e.user_id === this.myId) return;
                     if (e.kind === 'draft') {
                         this.queueRemoteChanges(e);
+                        return;
+                    }
+                    // Struktur/template berubah permanen di DB (ganti template,
+                    // merge snapshot) — isian lokal belum tersimpan sudah basi,
+                    // jadi muat ulang state penuh apa pun kondisi dirty.
+                    if (e.structure) {
+                        this.dirty = false;
+                        this.$wire.refreshCollaborativeState(e.user_name, true);
                         return;
                     }
                     if (this.dirty) {
@@ -100,7 +117,10 @@
             // Pindah kategori juga broadcast — kategori tanpa sub mengirim
             // null agar chip lama di remote ikut bersih.
             this.$wire.$watch('activeCategory', () => this.$wire.broadcastFocus(this.$wire.activeSubCategory || null));
+            // Pindah step — badge inisial di stepper ikut bergerak.
+            this.$wire.$watch('activeStep', () => this.$wire.broadcastFocus(this.$wire.activeSubCategory || null));
             if (this.$wire.activeSubCategory) this.$wire.broadcastFocus(this.$wire.activeSubCategory);
+            if (this.$wire.activeStep) this.$wire.broadcastFocus(this.$wire.activeSubCategory || null);
         },
         collaboratorById(id) {
             return this.collaborators.find((c) => c.id === Number(id));
@@ -114,6 +134,12 @@
         focusedOnCat(catId) {
             return Object.keys(this.focusCatMap)
                 .filter((uid) => this.focusCatMap[uid] === catId)
+                .map((uid) => this.collaboratorById(uid))
+                .filter(Boolean);
+        },
+        focusedOnStep(step) {
+            return Object.keys(this.focusStepMap)
+                .filter((uid) => Number(this.focusStepMap[uid]) === Number(step))
                 .map((uid) => this.collaboratorById(uid))
                 .filter(Boolean);
         },
@@ -145,8 +171,18 @@
             el.classList.add('autosave-glow');
         },
         flashByModel(model) {
-            const el = this.$root.querySelector('.autosave-field[data-model=' + model + ']');
-            if (el) this.flashField(el);
+            const matches = Array.from(this.$root.querySelectorAll('.autosave-field'))
+                .filter((f) => {
+                    const bound = f.getAttribute('wire:model') || f.getAttribute('wire:model.live');
+                    return f.getAttribute('data-model') === model || bound === model
+                        || (bound !== null && bound.startsWith(model + '.'));
+                });
+            matches.forEach((el) => this.flashField(el));
+        },
+        // Glow pada setiap field yang baru tersinkron dari kolaborator —
+        // hanya field yang sedang ter-render (tab/grup aktif) yang menyala.
+        flashRemoteFields(paths = []) {
+            paths.forEach((p) => this.flashByModel(p));
         },
         markDirty() {
             this.dirty = true;
@@ -304,10 +340,8 @@
                 this.$wire.applyRemoteDraft(e.user_id);
                 return;
             }
-            const focused = this.focusedModel();
             Object.keys(e.changes || {}).forEach((key) => {
-                const typing = focused && (focused === key || focused.startsWith(key + '.') || key.startsWith(focused + '.'));
-                if (! typing) this.pendingRemote[key] = e.changes[key];
+                this.pendingRemote[key] = e.changes[key];
             });
             if (! Object.keys(this.pendingRemote).length) return;
             this.dirty = true;
@@ -317,11 +351,29 @@
             // Auto Save aktif, jadi label ini mencerminkan penulisan nyata.
             if (this.$wire.autoSave) this.markSavedAt(e.saved_at);
             clearTimeout(this.pendingRemoteTimer);
-            this.pendingRemoteTimer = setTimeout(() => {
-                const batch = this.pendingRemote;
-                this.pendingRemote = {};
-                this.$wire.applyRemoteChanges(batch);
-            }, 80);
+            this.pendingRemoteTimer = setTimeout(() => this.flushPendingRemote(), 80);
+        },
+        // Fokus dievaluasi saat flush (bukan saat event datang): field yang
+        // masih terfokus ditunda ke deferredRemote — dipromosikan lagi saat
+        // blur/event berikutnya, jadi tidak hilang permanen.
+        flushPendingRemote() {
+            const focused = this.focusedModel();
+            const batch = {};
+            Object.keys(this.pendingRemote).forEach((key) => {
+                const typing = focused && (focused === key || focused.startsWith(key + '.') || key.startsWith(focused + '.'));
+                (typing ? this.deferredRemote : batch)[key] = this.pendingRemote[key];
+            });
+            this.pendingRemote = {};
+            if (Object.keys(batch).length) this.$wire.applyRemoteChanges(batch);
+        },
+        // Dipicu focusout — terapkan kembali perubahan yang tertunda selama
+        // field difokus; yang masih terfokus menunggu blur berikutnya.
+        flushDeferredRemote() {
+            if (! Object.keys(this.deferredRemote).length) return;
+            Object.assign(this.pendingRemote, this.deferredRemote);
+            this.deferredRemote = {};
+            clearTimeout(this.pendingRemoteTimer);
+            this.pendingRemoteTimer = setTimeout(() => this.flushPendingRemote(), 80);
         },
         requestCancel() {
             if (! this.dirty) {
@@ -341,11 +393,14 @@
     x-on:input="handleInput($event)"
     x-on:change="handleInput($event)"
     x-on:keydown="handleKeydown($event)"
+    x-on:focusout="flushDeferredRemote()"
     x-on:group-note-removed.window="onFieldChange()"
+    x-on:group-note-added.window="onFieldChange()"
     x-on:ship-data-changed.window="onFieldChange()"
     x-on:structure-node-removed.window="onFieldChange()"
     x-on:structure-node-saved.window="onFieldChange()"
     x-on:remote-draft-applied.window="onRemoteDraftApplied($event.detail.name, $event.detail.savedAt)"
+    x-on:remote-changes-applied.window="flashRemoteFields($event.detail.paths)"
 >
     <!-- Breadcrumb -->
     <nav class="mb-6 flex items-center justify-between gap-4" aria-label="Breadcrumb">
@@ -431,7 +486,7 @@
                         @if($stepActive) aria-current="step" @endif
                         title="{{ $stepLabel }}"
                         class="group flex flex-col items-center gap-1.5 w-16 sm:w-28 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-                        <span class="flex items-center justify-center w-10 h-10 rounded-full border-2 text-sm font-semibold transition-colors duration-200 {{ $stepCircleClass }}">
+                        <span class="relative flex items-center justify-center w-10 h-10 rounded-full border-2 text-sm font-semibold transition-colors duration-200 {{ $stepCircleClass }}">
                             <svg wire:loading wire:target="goToStep({{ $stepNum }})" class="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24">
                                 <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                                 <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -444,6 +499,16 @@
                                 @else
                                     {{ $stepNum }}
                                 @endif
+                            </span>
+                            <!-- Penanda kolaborator yang sedang di langkah ini -->
+                            <span class="absolute -top-2 -right-2 inline-flex -space-x-1.5" x-data="{ get here() { return focusedOnStep({{ $stepNum }}) } }" x-show="here.length" x-cloak>
+                                <template x-for="c in here.slice(0, 2)" :key="'focus-step-' + c.id">
+                                    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-bold text-white ring-1 ring-white dark:ring-gray-800 cursor-default"
+                                        :class="colorFor(c.id)" :title="c.name + ' sedang di langkah ini'" x-text="initialsOf(c.name)"></span>
+                                </template>
+                                <span x-show="here.length > 2"
+                                    class="inline-flex items-center justify-center w-5 h-5 rounded-full text-[9px] font-bold bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200 ring-1 ring-white dark:ring-gray-800 cursor-default"
+                                    :title="namesOf(here.slice(2)) + ' sedang di langkah ini'" x-text="'+' + (here.length - 2)"></span>
                             </span>
                         </span>
                         <span class="text-xs sm:text-sm text-center leading-tight transition-colors {{ $stepLabelClass }}">{{ $stepLabel }}</span>
@@ -1125,6 +1190,7 @@
                                                                 @foreach($item->score_labels as $label)
                                                                     <td class="px-3 py-2 text-center">
                                                                         <select wire:model.live="responses.{{ $item->id }}.scores.{{ score_label_key($label) }}"
+                                                                           
                                                                             class="autosave-field w-16 text-sm border border-gray-300 dark:border-gray-600 rounded px-1 py-1 dark:bg-gray-700 dark:text-white text-center focus:ring-2 focus:ring-blue-500">
                                                                             <option value="">-</option>
                                                                             <option value="1">1</option>

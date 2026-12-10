@@ -438,6 +438,9 @@ class SurveyForm extends Component
         // Working copy ikut snapshot baru; draft & editan lokal yang belum
         // disimpan sudah ditimpa oleh operasi ini.
         $this->afterStructureApplied($survey);
+        // Struktur berubah permanen di DB — kolaborator wajib reload state
+        // (flag structure=true), bukan sekadar adopsi versi.
+        $this->broadcastContentUpdated(true);
         $this->structureDiff = null;
         $this->dispatch('close-modal', 'survey-structure-snapshot-modal');
         $this->notifySuccess('Struktur survey diperbarui dari snapshot template terbaru.');
@@ -567,6 +570,9 @@ class SurveyForm extends Component
         // Ikutkan FK agar persist selanjutnya tidak menulis balik id lama.
         $this->survey_template_id = $newTemplateId;
         $this->afterStructureApplied($survey);
+        // Struktur + responses sudah di-remap di DB — kolaborator wajib
+        // reload state penuh, bukan sekadar adopsi versi.
+        $this->broadcastContentUpdated(true);
         $this->switchPreview = null;
         $this->switchTemplateId = null;
         $this->dispatch('close-modal', 'survey-template-switch-modal');
@@ -850,12 +856,14 @@ class SurveyForm extends Component
     {
         $this->authorizeFormMutation();
         $this->editShipData = ! $this->editShipData;
+        $this->dispatch('ship-data-changed');
     }
 
     public function addShipCertificate(): void
     {
         $this->authorizeFormMutation();
         $this->shipCertificates[] = $this->certificatesWithKeys([[]])[0];
+        $this->dispatch('ship-data-changed');
     }
 
     public function confirmRemoveShipCertificate(int $index): void
@@ -1020,6 +1028,7 @@ class SurveyForm extends Component
         $this->authorizeFormMutation();
         $this->groupNotes[$itemGroupId] = $this->groupNotes[$itemGroupId] ?? [];
         $this->groupNotes[$itemGroupId][] = '';
+        $this->dispatch('group-note-added');
     }
 
     public function confirmRemoveGroupNote($itemGroupId, $index): void
@@ -1306,6 +1315,7 @@ class SurveyForm extends Component
                 auth()->user()->name,
                 $subCategoryId ? (int) $subCategoryId : null,
                 $this->activeCategory ? (int) $this->activeCategory : null,
+                $this->activeStep,
             ));
         } catch (\Throwable $e) {
             // WebSocket down tidak boleh mengganggu pengisian form.
@@ -1318,10 +1328,19 @@ class SurveyForm extends Component
      * dipanggil Alpine hanya bila form lokal bersih (tanpa perubahan
      * pending) agar isian user tidak tertimpa.
      */
-    public function refreshCollaborativeState(string $editorName): void
+    public function refreshCollaborativeState(string $editorName, bool $hardReset = false): void
     {
         if (! $this->editMode) {
             return;
+        }
+
+        if ($hardReset) {
+            // Struktur/template berubah permanen di editor lain — draft &
+            // flag timpa lokal mengacu struktur lama, wajib dibuang agar
+            // simpan berikutnya tidak menimpa balik perubahan tsb.
+            $this->clearDraft();
+            $this->hasDraft = false;
+            $this->allowOverwrite = false;
         }
 
         $survey = Survey::findOrFail($this->surveyId);
@@ -1357,13 +1376,14 @@ class SurveyForm extends Component
     /**
      * Beri tahu editor lain di presence channel bahwa survey baru disimpan.
      */
-    protected function broadcastContentUpdated(): void
+    protected function broadcastContentUpdated(bool $structureChanged = false): void
     {
         try {
             broadcast(new SurveyContentUpdated(
                 (int) $this->surveyId,
                 (int) auth()->id(),
                 auth()->user()->name,
+                structureChanged: $structureChanged,
                 version: $this->loadedVersion,
             ));
         } catch (\Throwable $e) {
@@ -2399,6 +2419,7 @@ class SurveyForm extends Component
 
         $this->structureTree['categories'] = $this->renumberNodes($this->structureTree['categories']);
         $this->structureIndexCache = null;
+        $this->dispatch('structure-node-saved');
     }
 
     /**
@@ -2644,6 +2665,11 @@ class SurveyForm extends Component
         if ($this->autoSave) {
             $this->putWorkState($this->draftKey(), $this->draftPayload());
         }
+
+        // Beri tahu client path mana yang berubah — dipakai untuk menyalakan
+        // glow pada field yang tersinkron (field tersembunyi di tab/grup
+        // lain tetap tidak terlihat, indikator live-sync tetap berbicara).
+        $this->dispatch('remote-changes-applied', paths: $appliedPaths);
     }
 
     protected function draftPayload(): array
@@ -2752,17 +2778,23 @@ class SurveyForm extends Component
     {
         $baseline = Cache::get($this->collabKey());
         $current = $this->collabSnapshot();
-        $this->putWorkState($this->collabKey(), $current);
 
         if (! is_array($baseline)) {
+            // Sinkron pertama — baseline saja yang disemai; tidak ada diff.
+            $this->putWorkState($this->collabKey(), $current);
+
             return;
         }
 
         $structureChanged = ($baseline['structureTree'] ?? null) !== $current['structureTree'];
-        unset($current['structureTree']);
+
+        // Diff pada copy tanpa structureTree — $current utuh (termasuk
+        // structureTree) yang ditulis sebagai baseline setelah broadcast.
+        $diffable = $current;
+        unset($diffable['structureTree']);
 
         $changes = [];
-        foreach ($current as $key => $value) {
+        foreach ($diffable as $key => $value) {
             if (! array_key_exists($key, $baseline) || $baseline[$key] != $value) {
                 $changes[$key] = $value;
             }
@@ -2806,6 +2838,11 @@ class SurveyForm extends Component
                 $changes,
                 $structureChanged,
             ));
+
+            // Baseline HANYA maju setelah broadcast sukses — bila transport
+            // gagal, diff berikutnya tetap memuat perubahan ini sehingga
+            // terkirim ulang (remote tidak basi permanen).
+            $this->putWorkState($this->collabKey(), $current);
         } catch (\Throwable $e) {
             // WebSocket down tidak boleh mengganggu pengisian form.
             Log::debug('SurveyContentUpdated (draft) broadcast gagal: '.$e->getMessage());

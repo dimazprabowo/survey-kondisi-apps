@@ -9,8 +9,9 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Posisi tab sub-kategori editor — dipakai untuk menampilkan chip inisial
- * kolaborator pada tab yang sedang mereka kerjakan (awareness ala Sheets).
+ * Posisi editor (step wizard + tab sub-kategori) — dipakai untuk
+ * menampilkan chip inisial kolaborator pada step/tab yang sedang
+ * mereka kerjakan (awareness ala Sheets).
  */
 class SurveySectionFocus implements ShouldBroadcastNow
 {
@@ -22,6 +23,7 @@ class SurveySectionFocus implements ShouldBroadcastNow
         public string $userName,
         public ?int $subCategoryId,
         public ?int $categoryId = null,
+        public ?int $step = null,
     ) {}
 
     public function broadcastOn(): array
@@ -37,6 +39,7 @@ class SurveySectionFocus implements ShouldBroadcastNow
             'user_name' => $this->userName,
             'sub_category_id' => $this->subCategoryId,
             'category_id' => $this->categoryId,
+            'step' => $this->step,
         ];
     }
 }

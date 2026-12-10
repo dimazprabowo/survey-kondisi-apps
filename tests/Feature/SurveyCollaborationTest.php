@@ -360,4 +360,172 @@ class SurveyCollaborationTest extends TestCase
             ->call('broadcastFocus', 1)
             ->assertOk();
     }
+
+    public function test_mutasi_tanpa_input_dom_tetap_memicu_event_sinkron(): void
+    {
+        $group = SurveyItemGroup::first();
+
+        // Mutasi via method (bukan input DOM) wajib dispatch event agar
+        // handler klien menjadwalkan saveDraft → syncCollaborators.
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->call('addShipCertificate')
+            ->assertDispatched('ship-data-changed')
+            ->call('toggleEditShipData')
+            ->assertDispatched('ship-data-changed')
+            ->call('addGroupNote', $group->id)
+            ->assertDispatched('group-note-added');
+    }
+
+    public function test_pindah_urutan_node_memicu_event_sinkron(): void
+    {
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->set('editStructure', true)
+            ->call('moveStructureNode', 'category', SurveyCategory::first()->id, 'down')
+            ->assertDispatched('structure-node-saved');
+    }
+
+    public function test_ganti_template_broadcast_struktur_ke_kolaborator(): void
+    {
+        $templateB = SurveyTemplate::create([
+            'name' => 'Template B', 'code' => 'TPL-B', 'is_active' => true,
+        ]);
+        $catB = SurveyCategory::create([
+            'survey_template_id' => $templateB->id, 'label' => 'Kategori B', 'order_num' => 1,
+        ]);
+        $subB = SurveySubCategory::create([
+            'survey_category_id' => $catB->id, 'name' => 'Sub B', 'order_num' => 1,
+        ]);
+        SurveyItemGroup::create([
+            'survey_sub_category_id' => $subB->id, 'name' => 'Grup B', 'order_num' => 1,
+        ]);
+
+        Event::fake([SurveyContentUpdated::class]);
+
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->set('switchTemplateId', $templateB->id)
+            ->call('confirmTemplateSwitch')
+            ->assertSet('survey_template_id', $templateB->id);
+
+        // kind 'saved' + structureChanged → remote wajib reload penuh
+        // (isian belum tersimpan mereka sudah basi), bukan adopsi versi.
+        Event::assertDispatched(SurveyContentUpdated::class, fn ($e) => $e->kind === 'saved' && $e->structureChanged === true);
+    }
+
+    public function test_merge_snapshot_struktur_broadcast_ke_kolaborator(): void
+    {
+        // Tandai template lebih baru dari snapshot survey → merge tersedia.
+        $this->survey->template->update(['structure_updated_at' => now()]);
+
+        Event::fake([SurveyContentUpdated::class]);
+
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->call('applyStructureSnapshot')
+            ->assertDispatched('close-modal', 'survey-structure-snapshot-modal');
+
+        Event::assertDispatched(SurveyContentUpdated::class, fn ($e) => $e->kind === 'saved' && $e->structureChanged === true);
+    }
+
+    public function test_refresh_kolaboratif_hard_reset_buang_draft_dan_flag_timpa(): void
+    {
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->set('hasDraft', true)
+            ->set('allowOverwrite', true)
+            ->call('refreshCollaborativeState', 'Editor Lain', true)
+            ->assertSet('hasDraft', false)
+            ->assertSet('allowOverwrite', false);
+    }
+
+    public function test_broadcast_gagal_perubahan_terkirim_ulang(): void
+    {
+        $item = SurveyItem::first();
+
+        // Simulasi transport broadcast melempar (Reverb down): exception
+        // ditelan di syncCollaborators agar UX tidak terganggu — tapi
+        // baseline TIDAK boleh maju, jika tidak perubahan hilang permanen.
+        Event::listen(SurveyContentUpdated::class, function () {
+            throw new \RuntimeException('simulasi broadcast gagal');
+        });
+
+        $form = Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->set("responses.{$item->id}.scores.C", 4)
+            ->call('saveDraft');
+
+        // Transport pulih — diff dihitung dari baseline LAMA, jadi perubahan
+        // yang gagal terkirim ikut dikirim ulang pada sinkron berikutnya.
+        Event::fake([SurveyContentUpdated::class]);
+        $form->call('saveDraft');
+
+        Event::assertDispatched(
+            SurveyContentUpdated::class,
+            fn ($e) => ($e->changes["responses.{$item->id}.scores.C"] ?? null) === 4
+        );
+    }
+
+    public function test_update_cepat_beruntun_konvergen_ke_nilai_terakhir(): void
+    {
+        Event::fake([SurveyContentUpdated::class]);
+        $item = SurveyItem::first();
+
+        $sender = Livewire::test(SurveyForm::class, ['survey' => $this->survey]);
+
+        // 20 sinkron beruntun di field yang sama — tiap event wajib membawa
+        // nilai terbaru (baseline maju per event, tidak ada yang tertelan).
+        foreach (range(1, 20) as $i) {
+            $sender->set("responses.{$item->id}.scores.C", $i)
+                ->set('notes', "rev-{$i}")
+                ->call('saveDraft');
+        }
+
+        $events = Event::dispatched(SurveyContentUpdated::class);
+        $this->assertCount(20, $events);
+
+        // Penerima menerapkan seluruh batch berurutan → konvergen ke rev-20.
+        $receiver = Livewire::test(SurveyForm::class, ['survey' => $this->survey]);
+        foreach ($events as [$event]) {
+            $receiver->call('applyRemoteChanges', $event->changes);
+        }
+
+        $receiver
+            ->assertSet("responses.{$item->id}.scores.C", 20)
+            ->assertSet('notes', 'rev-20');
+
+        // Baseline penerima selaras — saveDraft-nya tidak memantulkan
+        // nilai kolaborator balik.
+        $receiver->call('saveDraft');
+        Event::assertDispatchedTimes(SurveyContentUpdated::class, 20);
+    }
+
+    public function test_payload_besar_selalu_tarik_versi_terbaru(): void
+    {
+        Event::fake([SurveyContentUpdated::class]);
+
+        // Dua perubahan besar beruntun (>8KB → flag struktur + pull draft) —
+        // draft bersama yang ditarik remote wajib versi TERAKHIR.
+        $sender = Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->set('notes', str_repeat('a', 9000))
+            ->call('saveDraft')
+            ->set('notes', str_repeat('b', 9000))
+            ->call('saveDraft');
+
+        Event::assertDispatched(SurveyContentUpdated::class, fn ($e) => $e->structureChanged === true);
+
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->call('applyRemoteDraft', (int) auth()->id())
+            ->assertSet('notes', str_repeat('b', 9000));
+    }
+
+    public function test_apply_remote_changes_memberi_tahu_path_yang_diterapkan(): void
+    {
+        $item = SurveyItem::first();
+
+        Livewire::test(SurveyForm::class, ['survey' => $this->survey])
+            ->call('applyRemoteChanges', [
+                "responses.{$item->id}.scores.C" => 3,
+                'surveyor' => 'Editor B',
+                'path.liar' => 'tidak boleh lolos whitelist',
+            ])
+            ->assertDispatched('remote-changes-applied', function ($event, $data) use ($item) {
+                return $data['paths'] === ["responses.{$item->id}.scores.C", 'surveyor'];
+            });
+    }
 }
