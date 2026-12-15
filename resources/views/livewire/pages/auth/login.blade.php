@@ -182,7 +182,6 @@
         <x-authenticate-passkey>
             <div x-data="{ loading: false }"
                  @click="loading = true"
-                 x-on:passkey-prompt.window="loading = false"
                  x-on:passkey-submitting.window="loading = true"
                  x-on:passkey-error.window="loading = false"
                  :class="loading ? 'opacity-70 pointer-events-none' : ''"
