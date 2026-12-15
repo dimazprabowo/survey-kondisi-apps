@@ -81,6 +81,32 @@ class SurveyManagementTest extends TestCase
         );
     }
 
+    public function test_sort_by_ship_includes_snapshot_only_surveys(): void
+    {
+        $this->makeSurvey('SVY-0001', $this->shipBeta, '2026-01-01');
+        $this->makeSurvey('SVY-0002', $this->shipAlpha, '2026-01-02');
+        // Survey "Kapal Baru": ship_id null, namanya hidup di ship_snapshot —
+        // sebelum fix, subquery sort bernilai NULL sehingga urutan tampak acak.
+        Survey::create([
+            'survey_number' => 'SVY-0003',
+            'ship_id' => null,
+            'survey_date' => '2026-01-03',
+            'status' => 'draft',
+            'ship_snapshot' => ['attributes' => ['name' => 'Mike']],
+        ]);
+
+        $service = new SurveyService;
+
+        $this->assertSame(
+            ['Alpha', 'Beta', 'Mike'],
+            $service->getFiltered(sortField: 'ship', sortDir: 'asc')->pluck('ship_display_name')->all()
+        );
+        $this->assertSame(
+            ['Mike', 'Beta', 'Alpha'],
+            $service->getFiltered(sortField: 'ship', sortDir: 'desc')->pluck('ship_display_name')->all()
+        );
+    }
+
     public function test_default_sort_is_survey_date_desc(): void
     {
         $this->makeSurvey('SVY-0001', $this->shipAlpha, '2026-01-01');

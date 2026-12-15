@@ -56,10 +56,16 @@ class SurveyService
             $query->where('survey_folder_id', $folderId);
         }
 
+        $shipSubquery = '('.Ship::select('name')->whereColumn('ships.id', 'surveys.ship_id')->limit(1)->toSql().')';
+        $templateSubquery = '('.SurveyTemplate::select('name')->whereColumn('survey_templates.id', 'surveys.survey_template_id')->limit(1)->toSql().')';
+
         $sortable = [
             'survey_number' => 'surveys.survey_number',
-            'ship' => '('.Ship::select('name')->whereColumn('ships.id', 'surveys.ship_id')->limit(1)->toSql().')',
-            'template' => '('.SurveyTemplate::select('name')->whereColumn('survey_templates.id', 'surveys.survey_template_id')->limit(1)->toSql().')',
+            // ship_display_name jatuh ke ship_snapshot untuk survey "Kapal Baru"
+            // (ship_id null) — COALESCE agar namanya ikut terurut, bukan NULL.
+            'ship' => "COALESCE({$shipSubquery}, {$this->jsonTextExpression('ship_snapshot', ['attributes', 'name'])})",
+            // Kolom template di blade juga fallback ke structure.template_name.
+            'template' => "COALESCE({$templateSubquery}, {$this->jsonTextExpression('structure', ['template_name'])})",
             'survey_date' => 'surveys.survey_date',
             'surveyor' => 'surveys.surveyor',
             'overall_cap_score' => 'surveys.overall_cap_score',
@@ -74,6 +80,26 @@ class SurveyService
         $this->applySorting($query, $sortable, $sortField, $sortDir, 'survey_date', 'desc', 'surveys.id');
 
         return $query->paginate($perPage);
+    }
+
+    /**
+     * Ekspresi SQL lintas-driver untuk membaca teks di dalam kolom JSON
+     * (dipakai whitelist sortable agar fallback snapshot ikut terurut).
+     * Pola driver-aware yang sama dengan DashboardService::datePartExpression.
+     */
+    private function jsonTextExpression(string $column, array $segments): string
+    {
+        $dotPath = '$.'.implode('.', $segments);
+
+        return match (Survey::query()->getConnection()->getDriverName()) {
+            'sqlite' => "json_extract(surveys.{$column}, '{$dotPath}')",
+            'mysql', 'mariadb' => "JSON_UNQUOTE(JSON_EXTRACT(surveys.{$column}, '{$dotPath}'))",
+            default => 'surveys.'.$column
+                .(count($segments) > 1
+                    ? '->'.implode('->', array_map(fn ($s) => "'{$s}'", array_slice($segments, 0, -1)))
+                    : '')
+                ."->>'".end($segments)."'",
+        };
     }
 
     /**
