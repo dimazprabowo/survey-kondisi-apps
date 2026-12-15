@@ -180,10 +180,11 @@
         @if(config('passkeys.enabled'))
         <!-- Passkey Login Button -->
         <x-authenticate-passkey>
-            <div x-data="{ loading: false }"
+            <div x-data="{ loading: false, promptTimer: null }"
                  @click="loading = true"
-                 x-on:passkey-submitting.window="loading = true"
-                 x-on:passkey-error.window="loading = false"
+                 x-on:passkey-prompt.window="promptTimer = setTimeout(() => loading = false, 800)"
+                 x-on:passkey-submitting.window="clearTimeout(promptTimer); loading = true"
+                 x-on:passkey-error.window="clearTimeout(promptTimer); loading = false"
                  :class="loading ? 'opacity-70 pointer-events-none' : ''"
                  class="mt-3 w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-gray-900 dark:bg-gray-600 border-2 border-gray-900 dark:border-gray-500 rounded-lg font-semibold text-sm text-white hover:bg-gray-800 dark:hover:bg-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition ease-in-out duration-150 cursor-pointer">
                 <svg x-show="!loading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
