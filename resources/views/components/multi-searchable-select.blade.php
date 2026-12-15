@@ -15,6 +15,7 @@
 @php
     $wireModel = $attributes->wire('model')->value();
     // ID deterministik (stabil antar-render) — uniqid() membuat x-key berubah tiap render.
+    $isLive = $attributes->wire('model')->hasModifier('live');
     $componentId = $id ?? 'multi-searchable-select-' . md5(($wireModel ?: $name) . '|' . $placeholder);
 @endphp
 
@@ -23,7 +24,7 @@
         open: false,
         search: '',
         dropUp: false,
-        selectedValues: @entangle($wireModel),
+        selectedValues: @entangle($wireModel){{ $isLive ? '.live' : '' }},
         options: @js($options),
         placeholder: @js($placeholder),
         
@@ -122,7 +123,7 @@
     wire:ignore.self
 >
     {{-- Sumber opsi ter-update tiap render (child ikut morph); dibaca saat dropdown dibuka --}}
-    <div x-ref="optionsData" class="hidden">{!! json_encode($options) !!}</div>
+    <div x-ref="optionsData" class="hidden">{!! \Illuminate\Support\Js::encode($options) !!}</div>
 
     {{-- Trigger Button --}}
     <button

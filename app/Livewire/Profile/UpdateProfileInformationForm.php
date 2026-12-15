@@ -5,6 +5,7 @@ namespace App\Livewire\Profile;
 use App\Livewire\Traits\HasNotification;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -99,6 +100,17 @@ class UpdateProfileInformationForm extends Component
 
             return;
         }
+
+        if (RateLimiter::tooManyAttempts('send-verification:'.$user->id, 5)) {
+            $this->dispatch('notify',
+                type: 'warning',
+                message: 'Terlalu banyak permintaan. Silakan coba lagi dalam '.RateLimiter::availableIn('send-verification:'.$user->id).' detik.'
+            );
+
+            return;
+        }
+
+        RateLimiter::hit('send-verification:'.$user->id, 60);
 
         $user->sendEmailVerificationNotification();
 

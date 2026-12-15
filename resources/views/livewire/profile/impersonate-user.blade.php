@@ -67,7 +67,7 @@
                                     wire:loading.attr="disabled"
                                     wire:target="startImpersonate({{ $user->id }})"
                                     target="startImpersonate({{ $user->id }})"
-                                    variant="primary"
+                                    variant="dark"
                                     size="sm"
 
                                 >

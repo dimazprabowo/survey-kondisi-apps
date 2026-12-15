@@ -17,31 +17,11 @@
                                 @endif
                             </p>
                         </div>
-                        <button wire:click="openModal" 
-                            wire:loading.attr="disabled"
-                            wire:target="openModal"
-                            class="inline-flex items-center justify-center px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors gap-2 w-full sm:w-auto whitespace-nowrap">
-                            
-                            {{-- Loading Icon --}}
-                            <svg wire:loading wire:target="openModal" class="animate-spin w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                            </svg>
-
-                            @if($hasCompany)
-                                <svg wire:loading.remove wire:target="openModal" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
-                                </svg>
-                                <span wire:loading.remove wire:target="openModal">Edit</span>
-                                <span wire:loading wire:target="openModal">Memuat...</span>
-                            @else
-                                <svg wire:loading.remove wire:target="openModal" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
-                                </svg>
-                                <span wire:loading.remove wire:target="openModal">Daftarkan Perusahaan</span>
-                                <span wire:loading wire:target="openModal">Memuat...</span>
-                            @endif
-                        </button>
+                        <x-loading-button wire:click="openModal" target="openModal" variant="dark" size="md"
+                            loadingText="Memuat..." :icon="$hasCompany ? 'edit' : 'plus'"
+                            class="w-full sm:w-auto" wire:key="btn-open-company-modal">
+                            {{ $hasCompany ? 'Edit' : 'Daftarkan Perusahaan' }}
+                        </x-loading-button>
                     </header>
 
                     @if($hasCompany)
@@ -387,7 +367,7 @@
                             {{-- Buttons --}}
                             <div class="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
                                 <x-cancel-button wire:click="closeModal" target="closeModal" />
-                                <x-loading-button type="submit" target="save" variant="primary" size="md"
+                                <x-loading-button type="submit" target="save" variant="dark" size="md"
                                     loadingText="{{ $isEditMode ? 'Memperbarui...' : 'Menyimpan...' }}">
                                     {{ $isEditMode ? 'Perbarui' : 'Simpan' }}
                                 </x-loading-button>

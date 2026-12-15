@@ -16,14 +16,14 @@ trait Blameable
     protected static function bootBlameable(): void
     {
         static::creating(function (Model $model) {
-            if ($userId = auth()->id()) {
+            if ($userId = auth()->user()?->id) {
                 $model->created_by ??= $userId;
                 $model->updated_by ??= $userId;
             }
         });
 
         static::updating(function (Model $model) {
-            if ($userId = auth()->id()) {
+            if ($userId = auth()->user()?->id) {
                 $model->updated_by = $userId;
             }
         });

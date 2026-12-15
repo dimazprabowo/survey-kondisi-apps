@@ -105,7 +105,7 @@
     wire:ignore.self
 >
     {{-- Sumber opsi ter-update tiap render (child ikut morph); dibaca saat dropdown dibuka --}}
-    <div x-ref="optionsData" class="hidden">{!! json_encode($options) !!}</div>
+    <div x-ref="optionsData" class="hidden">{!! \Illuminate\Support\Js::encode($options) !!}</div>
 
     {{-- Trigger Button --}}
     <button

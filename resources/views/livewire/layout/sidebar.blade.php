@@ -61,9 +61,17 @@
                                 <x-icon name="{{ $item['icon'] }}" class="w-5 h-5 flex-shrink-0" />
                                 <span>{{ $item['name'] }}</span>
                             </div>
-                            <svg class="w-4 h-4 transition-transform" :class="{ 'rotate-90': open }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-                            </svg>
+                            <div class="flex items-center space-x-2">
+                                @if(isset($item['badge']) && $item['badge'] > 0)
+                                    <span title="{{ $item['badge'] }} {{ $item['badgeTitle'] ?? 'notifikasi' }}"
+                                          class="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none text-white bg-gradient-to-br from-rose-500 to-red-600 shadow-sm shadow-rose-500/40 ring-1 ring-white/20 dark:ring-white/10">
+                                        {{ $item['badge'] > 99 ? '99+' : $item['badge'] }}
+                                    </span>
+                                @endif
+                                <svg class="w-4 h-4 transition-transform" :class="{ 'rotate-90': open }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+                                </svg>
+                            </div>
                         </button>
                         {{-- Collapsed icon button with flyout --}}
                         <div x-data="{ flyout: false, pos: { left: 0, top: 0 } }"
@@ -74,7 +82,15 @@
                              x-on:livewire:navigating.window="flyout = false">
                             <button class="w-full flex items-center justify-center p-2.5 rounded-lg transition-colors
                                            {{ ($item['active'] ?? false) ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700' }}">
-                                <x-icon name="{{ $item['icon'] }}" class="w-5 h-5" />
+                                <span class="relative flex-shrink-0">
+                                    <x-icon name="{{ $item['icon'] }}" class="w-5 h-5" />
+                                    @if(isset($item['badge']) && $item['badge'] > 0)
+                                        <span class="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
+                                            <span class="absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-60 animate-ping"></span>
+                                            <span class="relative inline-flex h-2.5 w-2.5 rounded-full bg-gradient-to-br from-rose-500 to-red-600 ring-2 ring-white dark:ring-gray-800 shadow-sm"></span>
+                                        </span>
+                                    @endif
+                                </span>
                             </button>
                             {{-- Flyout teleported to body --}}
                             <template x-teleport="body">
@@ -94,9 +110,15 @@
                                     @foreach(array_filter($item['children']) as $child)
                                         <a href="{{ route($child['route']) }}"
                                            wire:navigate
-                                           class="block px-3 py-2 text-sm transition-colors
+                                           class="flex items-center justify-between px-3 py-2 text-sm transition-colors
                                                   {{ ($child['active'] ?? false) ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-medium' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white' }}">
-                                            {{ $child['name'] }}
+                                            <span>{{ $child['name'] }}</span>
+                                            @if(isset($child['badge']) && $child['badge'] > 0)
+                                                <span title="{{ $child['badge'] }} {{ $child['badgeTitle'] ?? 'pesan belum dibaca' }}"
+                                                      class="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none text-white bg-gradient-to-br from-rose-500 to-red-600 shadow-sm shadow-rose-500/40 ring-1 ring-white/20 dark:ring-white/10">
+                                                    {{ $child['badge'] > 99 ? '99+' : $child['badge'] }}
+                                                </span>
+                                            @endif
                                         </a>
                                     @endforeach
                                 </div>
@@ -116,9 +138,15 @@
                                 <a href="{{ route($child['route']) }}"
                                    wire:navigate
                                    @click="if(window.innerWidth < 1024) Alpine.store('sidebar').close()"
-                                   class="block px-3 py-2 text-sm rounded-lg transition-colors
+                                   class="flex items-center justify-between px-3 py-2 text-sm rounded-lg transition-colors
                                           {{ ($child['active'] ?? false) ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 font-medium' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-900 dark:hover:text-white' }}">
-                                    {{ $child['name'] }}
+                                    <span>{{ $child['name'] }}</span>
+                                    @if(isset($child['badge']) && $child['badge'] > 0)
+                                        <span title="{{ $child['badge'] }} {{ $child['badgeTitle'] ?? 'pesan belum dibaca' }}"
+                                              class="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none text-white bg-gradient-to-br from-rose-500 to-red-600 shadow-sm shadow-rose-500/40 ring-1 ring-white/20 dark:ring-white/10">
+                                            {{ $child['badge'] > 99 ? '99+' : $child['badge'] }}
+                                        </span>
+                                    @endif
                                 </a>
                             @endforeach
                         </div>
@@ -152,7 +180,7 @@
                             </div>
                             @if(isset($item['badge']) && $item['badge'] > 0)
                                 <span :class="Alpine.store('sidebar').collapsed && 'lg:hidden'"
-                                      title="{{ $item['badge'] }} pesan belum dibaca"
+                                      title="{{ $item['badge'] }} {{ $item['badgeTitle'] ?? 'pesan belum dibaca' }}"
                                       class="inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1.5 rounded-full text-[11px] font-bold leading-none text-white bg-gradient-to-br from-rose-500 to-red-600 shadow-sm shadow-rose-500/40 ring-1 ring-white/20 dark:ring-white/10">
                                     {{ $item['badge'] > 99 ? '99+' : $item['badge'] }}
                                 </span>

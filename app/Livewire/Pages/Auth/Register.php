@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Pages\Auth;
 
+use App\Enums\UserApprovalStatus;
 use App\Helpers\ConfigHelper;
 use App\Models\User;
 use Illuminate\Auth\Events\Registered;
@@ -42,19 +43,43 @@ class Register extends Component
                 'password' => ['required', 'string', 'confirmed', Rules\Password::defaults()],
             ]);
 
+            $requiresApproval = ConfigHelper::isRegistrationApprovalRequired();
+            $defaultRole = ConfigHelper::getDefaultRegistrationRole();
+
+            if ($requiresApproval) {
+                // User pending approval — tidak auto-login, tidak assign role, tidak kirim email verifikasi dulu.
+                // Email verifikasi akan dikirim setelah admin menyetujui pendaftaran (lihat UserService::approveUser).
+                DB::transaction(fn () => User::create([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'],
+                    'password' => Hash::make($validated['password']),
+                    'is_active' => false,
+                    'approval_status' => UserApprovalStatus::Pending->value,
+                ]));
+
+                $this->dispatch('notify',
+                    type: 'success',
+                    message: 'Pendaftaran berhasil! Akun Anda menunggu approval dari administrator. Anda akan mendapat email verifikasi setelah akun disetujui.'
+                );
+                $this->redirect(route('login'), navigate: true);
+
+                return;
+            }
+
             // Buat akun + role dalam SATU transaksi, lalu login. Email
             // verifikasi dikirim SETELAH commit — bila SMTP gagal, akun
             // tetap utuh (bukan "orphan" yang memblokir daftar ulang via
             // error 'email sudah terdaftar').
-            $user = DB::transaction(function () use ($validated) {
+            $user = DB::transaction(function () use ($validated, $defaultRole) {
                 $user = User::create([
                     'name' => $validated['name'],
                     'email' => $validated['email'],
                     'password' => Hash::make($validated['password']),
+                    'is_active' => true,
+                    'approval_status' => UserApprovalStatus::Approved->value,
                 ]);
 
-                // Assign default role 'user' to newly registered user
-                $user->assignRole('user');
+                $user->assignRole($defaultRole);
 
                 return $user;
             });

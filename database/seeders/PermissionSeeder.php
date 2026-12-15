@@ -51,6 +51,7 @@ class PermissionSeeder extends Seeder
             'users_export_excel',
             'users_export_pdf',
             'users_impersonate',
+            'users_approve',
 
             // Roles & Permissions
             'roles_view',

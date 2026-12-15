@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Enums\UserApprovalStatus;
 use App\Livewire\Pages\Auth\Register;
 use App\Models\SystemConfiguration;
 use App\Models\User;
@@ -30,6 +31,29 @@ class RegistrationTest extends TestCase
                 'category' => 'general',
                 'value' => now()->addDay()->toDateTimeString(),
                 'data_type' => 'datetime',
+                'is_editable' => true,
+                'is_active' => true,
+            ]
+        );
+
+        // Default test: approval dinonaktifkan → user langsung aktif & auto-login.
+        // Test jalur pending men-toggle key ini secara eksplisit.
+        SystemConfiguration::firstOrCreate(
+            ['key' => 'registration.requires_approval'],
+            [
+                'category' => 'general',
+                'value' => '0',
+                'data_type' => 'boolean',
+                'is_editable' => true,
+                'is_active' => true,
+            ]
+        );
+        SystemConfiguration::firstOrCreate(
+            ['key' => 'registration.default_role'],
+            [
+                'category' => 'general',
+                'value' => 'user',
+                'data_type' => 'string',
                 'is_editable' => true,
                 'is_active' => true,
             ]
@@ -86,6 +110,48 @@ class RegistrationTest extends TestCase
 
         $this->assertAuthenticated();
         $this->assertDatabaseHas('users', ['email' => 'test@example.com']);
+    }
+
+    public function test_registration_creates_pending_user_when_approval_required(): void
+    {
+        SystemConfiguration::where('key', 'registration.requires_approval')
+            ->update(['value' => '1']);
+
+        Livewire::test(Register::class)
+            ->set('name', 'Pending User')
+            ->set('email', 'pending@example.com')
+            ->set('password', 'password')
+            ->set('password_confirmation', 'password')
+            ->call('register')
+            ->assertHasNoErrors()
+            ->assertRedirect(route('login'));
+
+        $user = User::where('email', 'pending@example.com')->first();
+        $this->assertNotNull($user);
+        $this->assertFalse($user->is_active);
+        $this->assertSame('pending', $user->approval_status->value);
+        $this->assertTrue($user->roles->isEmpty());
+        $this->assertGuest();
+    }
+
+    public function test_pending_user_gets_default_role_and_activation_on_approve(): void
+    {
+        SystemConfiguration::where('key', 'registration.requires_approval')
+            ->update(['value' => '1']);
+
+        $user = User::factory()->create([
+            'is_active' => false,
+            'approval_status' => UserApprovalStatus::Pending,
+        ]);
+
+        $admin = User::factory()->create();
+        app(UserService::class)->approveUser($user, $admin);
+
+        $user->refresh();
+        $this->assertTrue($user->is_active);
+        $this->assertSame('approved', $user->approval_status->value);
+        $this->assertSame($admin->id, $user->approved_by);
+        $this->assertTrue($user->hasRole('user'));
     }
 
     public function test_user_can_register_again_after_account_deleted(): void

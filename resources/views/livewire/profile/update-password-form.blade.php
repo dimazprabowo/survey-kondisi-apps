@@ -50,7 +50,9 @@
         </div>
 
         <div class="flex items-center gap-4">
-            <x-primary-button>{{ __('Save') }}</x-primary-button>
+            <x-loading-button type="submit" target="updatePassword" variant="dark" size="md" loadingText="Menyimpan...">
+                {{ __('Save') }}
+            </x-loading-button>
 
             <x-action-message class="me-3" on="password-updated">
                 {{ __('Saved.') }}

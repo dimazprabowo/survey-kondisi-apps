@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\CheckRegistrationOpen;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\ForceHttps;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\VerifySsoSecret;
 use Illuminate\Foundation\Application;
@@ -17,8 +18,14 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->append(SecurityHeaders::class);
+        // Trust forwarded headers (X-Forwarded-Proto/Host) from reverse proxies
+        // like Cloudflare Tunnel so requests are detected as HTTPS.
         $middleware->trustProxies(at: '*');
+
+        // Must run after TrustProxies so $request->secure() reflects the
+        // forwarded scheme — prepending it would cause a redirect loop.
+        $middleware->append(ForceHttps::class);
+        $middleware->append(SecurityHeaders::class);
 
         $middleware->alias([
             'active' => EnsureUserIsActive::class,

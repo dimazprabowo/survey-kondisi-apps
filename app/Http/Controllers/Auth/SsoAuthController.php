@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
+use App\Services\SocialAuthService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -44,7 +44,7 @@ class SsoAuthController extends Controller
 
         $ssoUrl = config('services.sso.base_url').'/oauth/authorize?'.$query;
 
-        Log::info('SSO redirect initiated', ['url' => $ssoUrl, 'state' => $state]);
+        Log::info('SSO redirect initiated');
 
         return redirect()->away($ssoUrl);
     }
@@ -52,7 +52,7 @@ class SsoAuthController extends Controller
     /**
      * Handle callback from SSO Server after authorization.
      */
-    public function callback(Request $request)
+    public function callback(Request $request, SocialAuthService $socialAuth)
     {
         if (! config('services.sso.enabled')) {
             return redirect()->route('login')->withErrors([
@@ -83,16 +83,13 @@ class SsoAuthController extends Controller
         $incomingState = $request->input('state');
 
         Log::info('SSO state check', [
-            'stored' => $storedState,
-            'incoming' => $incomingState,
+            'stored' => $storedState !== null,
+            'incoming' => $incomingState !== null,
             'match' => $storedState === $incomingState,
         ]);
 
         if (! $storedState || $storedState !== $incomingState) {
-            Log::warning('SSO callback: State mismatch', [
-                'stored' => $storedState,
-                'incoming' => $incomingState,
-            ]);
+            Log::warning('SSO callback: State mismatch');
 
             return redirect()->route('login')->withErrors([
                 'sso' => 'Sesi SSO tidak valid. Silakan coba lagi.',
@@ -172,7 +169,7 @@ class SsoAuthController extends Controller
             ]);
 
             // Find or create user in local database
-            $user = $this->findOrCreateUser($ssoUser);
+            $user = $socialAuth->resolveSsoUser($ssoUser);
 
             if (! $user->is_active) {
                 return redirect()->route('login')->withErrors([
@@ -206,55 +203,5 @@ class SsoAuthController extends Controller
                 'sso' => 'Terjadi kesalahan saat autentikasi SSO. Silakan coba lagi.',
             ]);
         }
-    }
-
-    /**
-     * Find existing user or create a new one from SSO data.
-     * SSO users always get email_verified_at set and default 'user' role.
-     */
-    protected function findOrCreateUser(array $ssoUser): User
-    {
-        if (empty($ssoUser['email']) || empty($ssoUser['name'])) {
-            abort(403, 'Data user dari SSO Server tidak valid.');
-        }
-
-        $user = User::where('email', $ssoUser['email'])->first();
-
-        if ($user) {
-            // Update existing user with latest SSO data
-            $updateData = ['name' => $ssoUser['name']];
-
-            // Ensure email is verified for SSO users
-            if (! $user->email_verified_at) {
-                $updateData['email_verified_at'] = now();
-            }
-
-            $user->update($updateData);
-
-            // Ensure user has at least 'user' role
-            if (method_exists($user, 'hasRole') && ! $user->hasAnyRole($user->getRoleNames())) {
-                $user->assignRole('user');
-            }
-
-            Log::info('SSO existing user updated', ['user_id' => $user->id]);
-        } else {
-            // Create new user from SSO data
-            $user = User::create([
-                'name' => $ssoUser['name'],
-                'email' => $ssoUser['email'],
-                'password' => bcrypt(Str::random(32)),
-                'email_verified_at' => now(),
-                'is_active' => true,
-            ]);
-
-            // Assign default 'user' role
-            if (method_exists($user, 'assignRole')) {
-                $user->assignRole('user');
-            }
-
-            Log::info('SSO new user created', ['user_id' => $user->id, 'email' => $user->email]);
-        }
-
-        return $user;
     }
 }

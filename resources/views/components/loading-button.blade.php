@@ -13,6 +13,7 @@
     $variants = [
         // Filled background variants
         'primary'   => 'bg-blue-600 hover:bg-blue-700 text-white focus:ring-blue-500',
+        'dark'      => 'bg-gray-800 hover:bg-gray-700 dark:bg-gray-200 dark:hover:bg-white focus:bg-gray-700 dark:focus:bg-white active:bg-gray-900 dark:active:bg-gray-300 text-white dark:text-gray-800 border border-transparent !px-4 !rounded-md !font-semibold !text-xs uppercase tracking-widest focus:ring-indigo-500',
         'success'   => 'bg-emerald-600 hover:bg-emerald-700 text-white focus:ring-emerald-500',
         'danger'    => 'bg-red-600 hover:bg-red-700 text-white focus:ring-red-500',
         'warning'   => 'bg-yellow-600 hover:bg-yellow-700 text-white focus:ring-yellow-500',

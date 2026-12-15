@@ -67,6 +67,17 @@ class AppServiceProvider extends ServiceProvider
             return $user->hasRole('super admin') ? true : null;
         });
 
+        // WebAuthn requires the RP ID to equal (or be a suffix of) the host the
+        // browser sees — derive it per request so passkeys work identically on
+        // localhost, tunnels and production domains.
+        if (! $this->app->runningInConsole()) {
+            config(['passkeys.relying_party.id' => request()->getHost()]);
+        }
+
+        // NOTE: SendUserRegisteredNotification is auto-discovered from
+        // app/Listeners (type-hinted handle) — no explicit Event::listen
+        // needed; registering it here too would run it twice.
+
         // Override Laravel config with database system configurations
         $this->applySystemConfigurations();
     }

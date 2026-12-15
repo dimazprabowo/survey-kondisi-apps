@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\Auth\SsoAuthController;
 use App\Http\Controllers\Auth\VerifyEmailController;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +26,17 @@ Route::middleware('guest')->group(function () {
 if (config('services.sso.enabled')) {
     Route::get('auth/sso/redirect', [SsoAuthController::class, 'redirect'])->name('sso.redirect');
     Route::get('auth/callback', [SsoAuthController::class, 'callback'])->name('sso.callback');
+}
+
+// Google OAuth Routes (Socialite) — same re-authentication behavior as SSO
+if (config('services.google.enabled')) {
+    Route::get('auth/google/redirect', [GoogleAuthController::class, 'redirect'])->name('google.redirect');
+    Route::get('auth/google/callback', [GoogleAuthController::class, 'callback'])->name('google.callback');
+}
+
+// Passkey (WebAuthn) Routes — /passkeys/authentication-options + /passkeys/authenticate
+if (config('passkeys.enabled')) {
+    Route::middleware('throttle:10,1')->group(fn () => Route::passkeys());
 }
 
 Route::middleware('auth')->group(function () {
