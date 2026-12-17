@@ -11,6 +11,7 @@ use App\Models\SurveyReport;
 use App\Models\SurveyResponse;
 use App\Services\ShipService;
 use App\Services\SurveyService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Crypt;
 use Livewire\Component;
@@ -180,6 +181,26 @@ class SurveyShow extends Component
         }
 
         return $this->redirect($url, navigate: true);
+    }
+
+    /**
+     * Unduh checklist kosong (PDF) dari struktur snapshot survey — kolom
+     * Checklist & Keterangan untuk dicentang/diisi manual di lapangan.
+     */
+    public function exportChecklistPdf()
+    {
+        $this->authorize('exportPdf', $this->survey);
+
+        $pdf = Pdf::loadView('exports.survey-checklist-pdf', [
+            'survey' => $this->survey,
+            'categories' => $this->categories,
+        ]);
+        $pdf->setPaper('a4', 'portrait');
+
+        return response()->streamDownload(
+            fn () => print ($pdf->output()),
+            'checklist-'.$this->survey->survey_number.'-'.now()->format('Y-m-d-His').'.pdf'
+        );
     }
 
     public function openReport()

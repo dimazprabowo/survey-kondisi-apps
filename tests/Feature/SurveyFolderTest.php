@@ -375,4 +375,13 @@ class SurveyFolderTest extends TestCase
             ->effects['redirect'] ?? '';
         $this->assertStringNotContainsString('folder=', $redirect);
     }
+
+    public function test_export_checklist_pdf_downloads(): void
+    {
+        $survey = $this->makeSurvey('SVY-0001');
+
+        Livewire::test(SurveyShow::class, ['survey' => $survey])
+            ->call('exportChecklistPdf')
+            ->assertFileDownloaded();
+    }
 }
