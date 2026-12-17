@@ -20,21 +20,21 @@ class SurveyFolderService
 
     /**
      * Daftar folder + jumlah survey di dalamnya, untuk strip folder di index.
-     * Saat ada kriteria aktif (search/status/kapal): folder tampil bila
+     * Saat ada kriteria aktif (search/status/template/kapal): folder tampil bila
      * namanya cocok dengan search ATAU berisi survey yang memenuhi semua
      * kriteria (matched_surveys_count = jumlah hasil di dalam folder tsb,
      * pakai predicate filter yang sama dengan list survey). Tanpa search,
      * kecocokan nama folder tidak relevan — folder hanya tampil bila punya
      * survey yang cocok.
      */
-    public function getFolders(?string $search = null, ?string $statusFilter = null, ?int $shipId = null): Collection
+    public function getFolders(?string $search = null, ?string $statusFilter = null, ?int $templateId = null, ?int $shipId = null): Collection
     {
-        $hasCriteria = $search || ($statusFilter !== null && $statusFilter !== '') || $shipId;
+        $hasCriteria = $search || ($statusFilter !== null && $statusFilter !== '') || $templateId || $shipId;
         $query = SurveyFolder::withCount('surveys')->orderBy('name');
 
         if ($hasCriteria) {
             $operator = $this->getLikeOperator();
-            $match = fn ($sq) => $this->surveys->applyFilters($sq, $search, $statusFilter, $shipId);
+            $match = fn ($sq) => $this->surveys->applyFilters($sq, $search, $statusFilter, $templateId, $shipId);
             $query
                 ->where(function ($q) use ($search, $operator, $match) {
                     if ($search) {

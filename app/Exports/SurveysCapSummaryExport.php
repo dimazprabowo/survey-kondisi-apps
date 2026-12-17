@@ -32,6 +32,7 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
     public function __construct(
         protected ?string $search = null,
         protected ?string $statusFilter = null,
+        protected ?int $templateId = null,
         protected ?int $shipId = null,
         protected array $selectedIds = [],
         protected int|false|null $folderId = null,
@@ -41,7 +42,7 @@ class SurveysCapSummaryExport implements Export, WithMultipleSheets
     {
         $service = app(SurveyService::class);
         $query = Survey::with(['ship', 'template:id,name']);
-        $service->applyFilters($query, $this->search, $this->statusFilter, $this->shipId);
+        $service->applyFilters($query, $this->search, $this->statusFilter, $this->templateId, $this->shipId);
 
         if ($this->folderId === false) {
             $query->whereNull('survey_folder_id');

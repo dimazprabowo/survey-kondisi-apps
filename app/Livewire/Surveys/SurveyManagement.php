@@ -34,6 +34,8 @@ class SurveyManagement extends Component
 
     public $statusFilter = '';
 
+    public $templateFilter = '';
+
     public $shipFilter = '';
 
     public bool $filterChanged = false;
@@ -539,6 +541,12 @@ class SurveyManagement extends Component
         $this->filterChanged = true;
     }
 
+    public function updatingTemplateFilter()
+    {
+        $this->resetPage();
+        $this->filterChanged = true;
+    }
+
     public function updatingShipFilter()
     {
         $this->resetPage();
@@ -548,6 +556,7 @@ class SurveyManagement extends Component
     public function resetFilters()
     {
         $this->statusFilter = '';
+        $this->templateFilter = '';
         $this->shipFilter = '';
         $this->resetPage();
         $this->filterChanged = true;
@@ -559,6 +568,14 @@ class SurveyManagement extends Component
         return collect(SurveyStatus::cases())->map(fn ($case) => [
             'value' => $case->value,
             'label' => $case->label(),
+        ])->toArray();
+    }
+
+    public function getTemplateFilterOptionsProperty(): array
+    {
+        return SurveyTemplate::active()->orderBy('name')->get()->map(fn ($t) => [
+            'value' => (string) $t->id,
+            'label' => $t->code ? "{$t->code} — {$t->name}" : $t->name,
         ])->toArray();
     }
 
@@ -609,6 +626,7 @@ class SurveyManagement extends Component
         $pageIds = app(SurveyService::class)->getFiltered(
             $this->search,
             $this->statusFilter,
+            $this->templateFilter ? (int) $this->templateFilter : null,
             $this->shipFilter ? (int) $this->shipFilter : null,
             15,
             $this->sortField,
@@ -663,6 +681,7 @@ class SurveyManagement extends Component
         return (new SurveysCapSummaryExport(
             $this->search,
             $this->statusFilter,
+            $this->templateFilter ? (int) $this->templateFilter : null,
             $this->shipFilter ? (int) $this->shipFilter : null,
             array_map('intval', $this->selected),
             $this->folderScope()
@@ -676,6 +695,7 @@ class SurveyManagement extends Component
         return (new SurveysExport(
             $this->search,
             $this->statusFilter,
+            $this->templateFilter ? (int) $this->templateFilter : null,
             $this->shipFilter ? (int) $this->shipFilter : null,
             array_map('intval', $this->selected),
             $this->folderScope()
@@ -689,7 +709,7 @@ class SurveyManagement extends Component
     protected function exportScopedSurveys(): Builder
     {
         $query = Survey::with(['ship:id,name,year_built,ship_type', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
-        app(SurveyService::class)->applyFilters($query, $this->search, $this->statusFilter, $this->shipFilter ? (int) $this->shipFilter : null);
+        app(SurveyService::class)->applyFilters($query, $this->search, $this->statusFilter, $this->templateFilter ? (int) $this->templateFilter : null, $this->shipFilter ? (int) $this->shipFilter : null);
 
         return $query
             ->when($this->folderScope() === false, fn ($q) => $q->whereNull('survey_folder_id'))
@@ -787,7 +807,7 @@ class SurveyManagement extends Component
             return $this->folderId;
         }
 
-        return ($this->search !== '' || $this->statusFilter !== '' || $this->shipFilter !== '')
+        return ($this->search !== '' || $this->statusFilter !== '' || $this->templateFilter !== '' || $this->shipFilter !== '')
             ? null
             : false;
     }
@@ -842,6 +862,7 @@ class SurveyManagement extends Component
         $surveys = $service->getFiltered(
             $this->search,
             $this->statusFilter,
+            $this->templateFilter ? (int) $this->templateFilter : null,
             $this->shipFilter ? (int) $this->shipFilter : null,
             15,
             $this->sortField,
@@ -851,7 +872,7 @@ class SurveyManagement extends Component
 
         // Strip folder hanya di root — folder tidak bertingkat (1 level).
         $folders = $this->folderId === null
-            ? $folderService->getFolders($this->search, $this->statusFilter, $this->shipFilter ? (int) $this->shipFilter : null)
+            ? $folderService->getFolders($this->search, $this->statusFilter, $this->templateFilter ? (int) $this->templateFilter : null, $this->shipFilter ? (int) $this->shipFilter : null)
             : collect();
 
         if ($this->filterChanged) {

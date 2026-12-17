@@ -32,6 +32,7 @@ class SurveyService
     public function getFiltered(
         ?string $search = null,
         ?string $statusFilter = null,
+        ?int $templateId = null,
         ?int $shipId = null,
         int $perPage = 15,
         ?string $sortField = null,
@@ -48,7 +49,7 @@ class SurveyService
             'approvedAccessRequests' => fn ($q) => $q->where('user_id', auth()->id()),
         ]);
 
-        $this->applyFilters($query, $search, $statusFilter, $shipId);
+        $this->applyFilters($query, $search, $statusFilter, $templateId, $shipId);
 
         if ($folderId === false) {
             $query->whereNull('survey_folder_id');
@@ -104,11 +105,11 @@ class SurveyService
 
     /**
      * Terapkan seluruh kriteria filter index survey (search + status +
-     * kapal) ke query — dipakai bersama oleh getFiltered (list), export,
-     * dan SurveyFolderService (hitung match per folder) agar cakupan
-     * filter selalu konsisten.
+     * template + kapal) ke query — dipakai bersama oleh getFiltered
+     * (list), export, dan SurveyFolderService (hitung match per folder)
+     * agar cakupan filter selalu konsisten.
      */
-    public function applyFilters($query, ?string $search = null, ?string $statusFilter = null, ?int $shipId = null): void
+    public function applyFilters($query, ?string $search = null, ?string $statusFilter = null, ?int $templateId = null, ?int $shipId = null): void
     {
         if ($search) {
             $this->applySearch($query, $search);
@@ -116,6 +117,10 @@ class SurveyService
 
         if ($statusFilter !== null && $statusFilter !== '') {
             $query->where('status', $statusFilter);
+        }
+
+        if ($templateId) {
+            $query->where('survey_template_id', $templateId);
         }
 
         if ($shipId) {

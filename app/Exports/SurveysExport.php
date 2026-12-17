@@ -22,16 +22,19 @@ class SurveysExport implements FromQuery, ShouldAutoSize, WithHeadings, WithMapp
 
     protected ?string $statusFilter;
 
+    protected ?int $templateId;
+
     protected ?int $shipId;
 
     protected array $selectedIds;
 
     protected int|false|null $folderId;
 
-    public function __construct(?string $search = null, ?string $statusFilter = null, ?int $shipId = null, array $selectedIds = [], int|false|null $folderId = null)
+    public function __construct(?string $search = null, ?string $statusFilter = null, ?int $templateId = null, ?int $shipId = null, array $selectedIds = [], int|false|null $folderId = null)
     {
         $this->search = $search;
         $this->statusFilter = $statusFilter;
+        $this->templateId = $templateId;
         $this->shipId = $shipId;
         $this->selectedIds = $selectedIds;
         $this->folderId = $folderId;
@@ -41,7 +44,7 @@ class SurveysExport implements FromQuery, ShouldAutoSize, WithHeadings, WithMapp
     {
         $query = Survey::with(['ship:id,name,call_sign,year_built', 'creator:id,name', 'template:id,name,code', 'folder:id,name']);
 
-        (new SurveyService)->applyFilters($query, $this->search, $this->statusFilter, $this->shipId);
+        (new SurveyService)->applyFilters($query, $this->search, $this->statusFilter, $this->templateId, $this->shipId);
 
         // false = hanya survey tanpa folder (root); int = survey dalam folder tsb
         if ($this->folderId === false) {

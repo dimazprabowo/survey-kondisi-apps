@@ -127,6 +127,12 @@
         @endif
     </form>
 
+    {{-- Ambil & hapus flash error passkey sebelum komponen render —
+         supaya ditampilkan ulang di blok error bersama di bawah (gaya konsisten dengan error SSO/Google). --}}
+    @php
+        $passkeyError = session()->pull('authenticatePasskey::message');
+    @endphp
+
     @if(config('services.sso.enabled') || config('services.google.enabled') || config('passkeys.enabled'))
         <!-- External Login Divider -->
         <div class="relative my-6">
@@ -178,30 +184,49 @@
         @endif
 
         @if(config('passkeys.enabled'))
-        <!-- Passkey Login Button -->
-        <x-authenticate-passkey>
-            <div x-data="{ loading: false, promptTimer: null }"
-                 @click="loading = true"
-                 x-on:passkey-prompt.window="promptTimer = setTimeout(() => loading = false, 800)"
-                 x-on:passkey-submitting.window="clearTimeout(promptTimer); loading = true"
-                 x-on:passkey-error.window="clearTimeout(promptTimer); loading = false"
-                 :class="loading ? 'opacity-70 pointer-events-none' : ''"
-                 class="mt-3 w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-gray-900 dark:bg-gray-600 border-2 border-gray-900 dark:border-gray-500 rounded-lg font-semibold text-sm text-white hover:bg-gray-800 dark:hover:bg-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition ease-in-out duration-150 cursor-pointer">
-                <svg x-show="!loading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/>
-                </svg>
-                <svg x-show="loading" x-cloak class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                </svg>
-                <span x-text="loading ? 'Waiting for passkey...' : 'Sign in with a passkey'"></span>
-            </div>
-        </x-authenticate-passkey>
+        <!-- Passkey Login Button — flow dimiliki sendiri agar state loading akurat
+             (cancel/error di prompt browser langsung melepas spinner) -->
+        <form id="passkey-login-form" method="POST" action="{{ route('passkeys.login') }}" class="hidden">
+            @csrf
+        </form>
+        <div x-data="{
+                loading: false,
+                async login() {
+                    if (this.loading) return;
+                    this.loading = true;
+                    try {
+                        const response = await fetch(@js(route('passkeys.authentication_options')));
+                        const options = await response.json();
+                        const result = await window.startAuthentication({ optionsJSON: options });
+                        const form = document.getElementById('passkey-login-form');
+                        form.addEventListener('formdata', ({ formData }) => {
+                            formData.set('remember', false);
+                            formData.set('start_authentication_response', JSON.stringify(result));
+                        });
+                        form.submit();
+                    } catch (e) {
+                        // User membatalkan prompt, timeout, atau passkey tidak tersedia
+                        this.loading = false;
+                    }
+                },
+             }"
+             @click="login()"
+             :class="loading ? 'opacity-70 pointer-events-none' : ''"
+             class="mt-3 w-full inline-flex items-center justify-center gap-3 px-4 py-3 bg-gray-900 dark:bg-gray-600 border-2 border-gray-900 dark:border-gray-500 rounded-lg font-semibold text-sm text-white hover:bg-gray-800 dark:hover:bg-gray-500 focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 transition ease-in-out duration-150 cursor-pointer">
+            <svg x-show="!loading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/>
+            </svg>
+            <svg x-show="loading" x-cloak class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+            </svg>
+            <span x-text="loading ? 'Menunggu passkey...' : 'Masuk dengan Passkey'"></span>
+        </div>
         @endif
 
-        @if($errors->has('sso') || $errors->has('google'))
+        @if($errors->has('sso') || $errors->has('google') || $passkeyError)
             <div class="mt-3 p-3 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
-                <p class="text-sm text-red-600 dark:text-red-400">{{ $errors->first('sso') ?: $errors->first('google') }}</p>
+                <p class="text-sm text-red-600 dark:text-red-400">{{ $errors->first('sso') ?: ($errors->first('google') ?: $passkeyError) }}</p>
             </div>
         @endif
     @endif

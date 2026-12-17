@@ -248,6 +248,25 @@ class SurveyFolderTest extends TestCase
         $this->assertSame(2, $folders->first()->surveys_count);
     }
 
+    public function test_template_filter_searches_inside_folders(): void
+    {
+        $template = SurveyTemplate::create(['name' => 'Form Beta', 'code' => 'FB', 'is_active' => true]);
+        $folderA = SurveyFolder::create(['name' => 'Grup A']);
+        $folderB = SurveyFolder::create(['name' => 'Grup B']);
+
+        $this->makeSurvey('SVY-0001', $folderA->id);                                            // tanpa template, folder A
+        $this->makeSurvey('SVY-0002', $folderA->id, ['survey_template_id' => $template->id]);   // Form Beta, folder A
+        $this->makeSurvey('SVY-0003', $folderB->id);                                            // tanpa template, folder B
+        $this->makeSurvey('SVY-0004');                                                          // tanpa template, root
+
+        $component = Livewire::test(SurveyManagement::class)->set('templateFilter', (string) $template->id);
+
+        $this->assertSame(['SVY-0002'], $component->viewData('surveys')->pluck('survey_number')->all());
+        $folders = $component->viewData('folders');
+        $this->assertSame(['Grup A'], $folders->pluck('name')->all());
+        $this->assertSame(1, $folders->first()->matched_surveys_count);
+    }
+
     public function test_ship_filter_searches_inside_folders(): void
     {
         $beta = Ship::create(['name' => 'Beta', 'status' => 'active']);

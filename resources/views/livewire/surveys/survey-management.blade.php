@@ -11,7 +11,7 @@
         </div>
 
         <!-- Filter Popover -->
-        <x-filter-popover :filters="['statusFilter', 'shipFilter']">
+        <x-filter-popover :filters="['statusFilter', 'templateFilter', 'shipFilter']">
             <div class="space-y-4">
                 <div>
                     <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Status</label>
@@ -20,6 +20,15 @@
                         :options="$this->statusOptions"
                         placeholder="Semua Status"
                         searchPlaceholder="Cari status..."
+                    />
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Template</label>
+                    <x-searchable-select
+                        wire:model.live="templateFilter"
+                        :options="$this->templateFilterOptions"
+                        placeholder="Semua Template"
+                        searchPlaceholder="Cari template..."
                     />
                 </div>
                 <div>
